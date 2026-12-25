@@ -1,0 +1,130 @@
+<p align="center">
+  <img src="docs/chibi-icon.png" alt="Chibi logo" width="88" />
+</p>
+
+<h1 align="center">Chibi</h1>
+
+<p align="center">
+  A lightweight 3D Windows desktop companion powered by your own Google Gemini API key.<br />
+  <a href="https://chibi-companion.vercel.app">Wishlist Website</a>
+</p>
+
+> **Status:** Source repository only. Public installer releases are intentionally paused until final polish and testing are complete.
+
+---
+
+## What Chibi Is
+
+Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (Rust + Win32)**, **Three.js (WebGL)**, and a local **Node.js + Express** backend using **Google Gemini**. She sits cleanly on top of your Windows 10/11 desktop, stays out of your taskbar and Alt+Tab, pauses automatically during fullscreen games and videos, and interacts with your open windows and desktop icons through physical 20-bone animations.
+
+---
+
+## Key Features
+
+### Physical 3D Behavior & Animations
+- **Single-owner animation state machine:** Strict priority levels (`REST`, `AUTO`, `USER`, `TRANS`, `HARD`) prevent walking, sitting, falling, or prop animations from overlapping or interrupting each other abruptly.
+- **Window & tab climbing:** Detects windowed apps via Win32 (`DWMWA_EXTENDED_FRAME_BOUNDS`), walks underneath the titlebar, climbs up, sits cleanly with bent legs over the edge, and reads books while perched. If you close or minimize her seat, she falls angrily with a reaction bubble.
+- **Smooth climb down:** Prepares, crouches, arcs off the window edge parabolically, and lands cleanly on the taskbar instead of teleporting.
+- **True 4 desktop corners & edge roaming:** Reaches the actual visual left/right edges and all 4 desktop corners (`top_left`, `top_right`, `bottom_left`, `bottom_right`) without getting stuck short due to transparent window padding. Never camps in the center of your screen unless you explicitly ask.
+- **2D desktop icon play & restore:** When you are actually on the desktop (`Progman`/`WorkerW`), Chibi backs up every icon position first, physically moves in 2D `(x, y)` right next to each target icon, reaches out, carries it to its new position, and commits the move upon arrival. Asking her to arrange icons back sends her to walk each displaced icon back to its saved spot.
+- **Speaking mouth animation (lip-sync):** Animated 3D mouth rig mounted on the `Head` bone, driven both by live Web Audio `AnalyserNode` RMS amplitude during Gemini Live voice playback and by natural syllable cadence during speech-bubble replies.
+- **Summonable 3D props:** Her 3D chair (with popcorn for windowed movies/players), hardcover storybook (facing her, pages flipping strictly on the open side), mini holographic keyboard (with glowing Enter key slam animation), and app-launch portal stay hidden until needed.
+- **Fullscreen & game auto-pause:** Detects Direct3D fullscreen, presentation mode, and monitor-filling windows via `SHQueryUserNotificationState` + monitor bounds, hiding Chibi and suspending `requestAnimationFrame` and microphone capture until you exit.
+
+### AI Brain, Voice & Privacy
+- **Wake word ("Chibi"):** Listens for "Chibi" and replies in quiet speech bubbles by default so she never talks over you uninvited. Spoken Gemini Live voice activates only when you ask her to talk.
+- **Bring your own Gemini key:** On first launch, Chibi waves from the left side of the setup window while asking for your Gemini API key (with a direct link to Google AI Studio) and whether you want her to start with Windows. After setup, she drops onto the taskbar.
+- **Screen vision on demand:** Asking visual questions (for example, where a Search button is or what error appeared) captures a live frame and sends it directly to Gemini using your key.
+- **Location consent:** Disabled by default. Asking for local weather prompts once for permission before checking approximate IP location (or you can name any city directly without enabling location).
+- **Privacy-safe "Type With Me":** Detects only whether typing activity occurred (never reads, buffers, or logs typed characters) so she can bring out her mini keyboard and type alongside you.
+- **Event-based cursor reactions:** Reacts to head-pats, rapid clicking, dragging near her, fast swooshes, and mouse shakes rather than staring constantly at your cursor.
+- **Clean consumer tray & Settings:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. Right-click Chibi or her tray icon for Chat, Resize, Voice toggle, Settings, or Quit.
+
+---
+
+## Recent Visual & Animation Fixes (v10)
+
+Preview of the repaired 20-bone Chibi mesh (`docs/model-check-v10.png`):
+
+![Chibi v10 mesh verification: front, speaking mouth close-up, chair sit, and side walk](docs/model-check-v10.png)
+
+- **Mesh & shading cleanup (`dist/assets/chibi/chibi_mesh.bin`):**
+  - Removed **6,706** exact duplicate coplanar triangles that caused z-fighting speckles.
+  - Repaired **9,513** zero-length vertex normals and **219** inverted normals using position-welded smooth area-weighted normals.
+  - Reassigned **13,591** stray pigtail bone weights (`LeftPigtail`/`RightPigtail`) that leaked below `y = 0.34` into the lower skirt/hips.
+  - Smoothly blended **15,253** lower outer skirt vertices between `Hips`, `LeftUpLeg`, and `RightUpLeg` to eliminate the hard seam cliff at `y = 0.18` during walking and sitting.
+  - Disabled mipmap bleeding (`generateMipmaps = false`, `THREE.LinearFilter`) and widened the inner peach waist lining (`waistBell`) so her original `albedo_2k.png` artwork stays crisp and solid from every angle.
+- **Speaking mouth rig:** Added a 3-layer anime mouth (`rim`, `inner`, `tongue`) on `bonesByName.Head` hidden when silent and animated smoothly while speaking.
+- **2D icon walk-to-move:** Replaced the single bottom-taskbar swat with a multi-icon 2D `approach -> reach -> carry -> return` sequence using physical-to-logical coordinate mapping (`workArea`). Added `POST /api/companion/icons/restore-plan` so restoring icons animates each one back individually.
+- **True desktop corners:** Updated `clampWinX`/`clampWinY` to account for transparent window padding around Chibi's body, added `top_left`, `top_right`, `bottom_left`, `bottom_right`, and `corner` targets, and wired natural language intents in `companion-backend.cjs`.
+
+---
+
+## Architecture
+
+```text
+chibi/
+├── dist/
+│   ├── companion.html            # Transparent 340x420 overlay window UI
+│   ├── setup.html                # First-run setup (live 3D Chibi + API key + autostart)
+│   ├── settings.html             # Consumer Settings window
+│   ├── companion-backend.cjs     # Express routes: Gemini chat, STT wake word, Win32 windows/icons, weather consent
+│   ├── server.cjs                # Bundled Node.js server & Gemini Live WebSocket bridge
+│   └── assets/
+│       ├── companion-stage.js    # Three.js renderer, 20-bone FSM, mouth lip-sync, 2D icon carry, corners
+│       ├── companion-stage.css   # Speech bubble, particles, chat box, right-click menu
+│       ├── three.module.min.js   # Three.js runtime
+│       └── chibi/                # 20-bone mesh, metadata, original albedo_2k.png, app icon
+├── src-tauri/
+│   ├── src/main.rs               # Tauri v2 shell: Win32 topmost/click-through, tray, fullscreen pause, typing pulse
+│   ├── tauri.conf.json           # Window config & product metadata
+│   ├── capabilities/             # Tauri permission capabilities
+│   ├── permissions/              # Custom companion command permissions
+│   └── icons/icon.ico            # Multi-size transparent Chibi app icon (16px to 256px)
+├── build/                        # Source PNG & ICO brand assets
+├── installer/
+│   └── chibi_installer.iss       # Inno Setup 6 script (splits large builds into .bin slices)
+└── docs/                         # README visual assets
+```
+
+---
+
+## Local Development & Build
+
+### Prerequisites
+- Windows 10 or Windows 11 (x64)
+- Node.js 20+
+- Rust (`x86_64-pc-windows-gnu` or MSVC) + Tauri v2 CLI (only needed when rebuilding `src-tauri`)
+- Inno Setup 6 (optional, for compiling `installer/chibi_installer.iss`)
+- A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
+
+### Steps
+1. Install Node dependencies:
+   ```powershell
+   npm install
+   ```
+2. Verify JavaScript syntax:
+   ```powershell
+   node --check dist/companion-backend.cjs
+   node --check dist/assets/companion-stage.js
+   ```
+3. Build the Tauri shell (from `src-tauri/`):
+   ```powershell
+   cd src-tauri
+   cargo build --release
+   ```
+4. User data is saved locally per-user at `%APPDATA%\KIRA-Companion\` (`companion\state.json`, `companion\desktop-icons-backup.json`, and local encrypted/protected key config). API keys and user state are never committed to this repository.
+
+---
+
+## Privacy & Safety Notes
+- **Local-first:** All configuration, icon position backups, and API keys live on your PC only.
+- **No keylogging:** The Win32 typing check sets a timestamp pulse only and discards key values immediately.
+- **Explicit consent:** Screen capture runs only when asked visually, location lookup runs only after opting in, and WhatsApp sending asks for confirmation unless Direct Send is enabled in Settings.
+- **Binary helpers excluded:** Large helper executables (`bin/`, compiled `.exe`/`.bin` installers) are excluded from git history and will be packaged cleanly when public releases begin.
+
+---
+
+## License
+
+Copyright (c) 2026 Arjunatwar. All rights reserved. Public releases are currently paused.

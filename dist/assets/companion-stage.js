@@ -1,0 +1,2437 @@
+import * as THREE from './three.module.min.js';
+
+// Standalone Chibi Companion v5 (User's cutegirl_chibi 20-bone toy model ONLY)
+// - Strict single-owner Animation State Machine (zero overlapping/interfering animations!)
+// - Smooth climb_down (prep peek -> parabolic hop -> soft landing crouch), zero teleporting!
+// - Edge-only autonomous roaming (NEVER wanders to the center of your screen on her own!)
+// - Always-on-top & Game/Fullscreen Auto-Pause (0% GPU/CPU/mic in fullscreen games/videos!)
+// - Privacy-safe "Type With Me" (pulls out 3D keyboard when you type!)
+// - Live global cursor tracking & reactions (headpat rubs, swooshes, curious peeks!)
+// - Proper perched actions (legs stay bent cleanly over window titlebar when reading/typing!)
+// - Alexa-style "Chibi" wake-word listener (text-bubble replies until you ask her to speak!)
+
+const WIN_W = 340;
+const WIN_H = 420;
+const FEET_SCREEN_Y = 418;
+const PX_PER_UNIT = 208;
+const MODEL_YAW_OFFSET = 0;
+const TEXTURE_FLIP_Y = true;
+
+const API_BASE = window.location.origin;
+const invoke = window.__TAURI__?.core?.invoke
+  ? (cmd, args) => window.__TAURI__.core.invoke(cmd, args)
+  : async () => null;
+
+const canvas = document.getElementById('kc-canvas');
+const bubbleEl = document.getElementById('kc-bubble');
+const particlesEl = document.getElementById('kc-particles');
+const menuEl = document.getElementById('kc-menu');
+const chatForm = document.getElementById('kc-chat');
+const chatInput = document.getElementById('kc-chat-input');
+
+const FALL_ANGRY_LINES = [
+  'Hey! I was sitting on that tab!',
+  'Whoa— why did you close my seat?!',
+  'Dummy! Warn me before moving my tab!',
+  'Ack! My comfy spot is gone!',
+  'Rude! I just got comfortable up there!',
+  'Hey! Give me a heads up next time!'
+];
+const HEADPAT_LINES = ['Ehehe~ nice pat!', 'Pat pat… fine, I like it.', 'Hehe, thanks~', 'Ooh, gentle!', 'More pats? Okay, maybe.', 'That actually feels cozy~'];
+const POKE_LINES = ['Hey! Watch it!', 'Quit poking me~', 'Hm? What do you want?', 'Ack! Startled me!', 'Boop? Really?', 'Poking won’t make me work faster!'];
+const BORED_LINES = ['So quiet right now…', 'Hmm… kinda bored…', 'Nothing going on, huh…', 'Guess I’ll read a bit.', 'Slow day on the taskbar…', 'Just vibing over here.'];
+const SLEEPY_LINES = ['Getting kinda sleepy…', 'Resting my eyes a sec…', 'Little bit drowsy…', 'Nap time soon?'];
+const POUTY_LINES = ['Hmph. Ignoring me, huh.', 'Fine, I’ll entertain myself.', 'I see how it is…', 'Quiet treatment today?'];
+const BOOK_LINES = ['This chapter is interesting.', 'Reading quietly…', 'Didn’t expect that twist!', 'Good story so far.', 'Flipping to the next page…', 'Quiet reading time~'];
+const CHAIR_LINES = ['Taking a quick seat.', 'Chair time for a bit.', 'Feet needed a break!', 'Cozy break~'];
+const MOVIE_LINES = ['Movie time! Popcorn ready~', 'Cozy seat deployed!', 'Ooh, what are we watching?', 'Best seat in the house!'];
+const CLIMB_LINES = ['Ooh, windowed tab! Climbing up~', 'Going to check out that edge.', 'Climbing up~', 'Looks comfy up there!', 'Heading up top~'];
+const HOP_DOWN_LINES = ['Hopping down~', 'Heading back to the taskbar!', 'Coming down carefully!', 'Geronimo~', 'Time to stretch my legs!'];
+
+const _bag = new Map();
+function pick(arr, key = null) {
+  if (!arr || !arr.length) return '';
+  if (arr.length === 1) return arr[0];
+  const id = key || arr[0];
+  const prev = _bag.get(id) || [];
+  const pool = arr.filter((x) => !prev.includes(x));
+  const chosen = (pool.length ? pool : arr)[Math.floor(Math.random() * (pool.length ? pool.length : arr.length))];
+  prev.push(chosen);
+  while (prev.length > Math.min(3, arr.length - 1)) prev.shift();
+  _bag.set(id, prev);
+  return chosen;
+}
+function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+function damp(cur, target, lambda, dt) { return THREE.MathUtils.lerp(cur, target, 1 - Math.exp(-lambda * dt)); }
+function dampAngle(cur, target, lambda, dt) {
+  let diff = ((target - cur + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return cur + diff * (1 - Math.exp(-lambda * dt));
+}
+
+// --- Renderer, Scene, Camera, Soft Anime Lighting ---
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(Math.max((window.devicePixelRatio || 1) * 1.5, 2.0), 3.0));
+renderer.setSize(WIN_W, WIN_H, false);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+const scene = new THREE.Scene();
+// Flatter portrait FOV eliminates wide-angle distortion when scaled large (1.45x)!
+const camera = new THREE.PerspectiveCamera(26, WIN_W / WIN_H, 0.1, 30);
+camera.position.set(0.05, 1.21, 4.32);
+camera.lookAt(0, 1.00, 0);
+
+scene.add(new THREE.HemisphereLight(0xfffaff, 0x8070a8, 1.85));
+const keyLight = new THREE.DirectionalLight(0xfff6ee, 1.48); keyLight.position.set(2.2, 3.6, 3.4); scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xd0eeff, 0.78); fillLight.position.set(-2.5, 1.9, 2.5); scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xffc8ec, 0.85); rimLight.position.set(-0.6, 2.6, -2.8); scene.add(rimLight);
+
+const stageGroup = new THREE.Group();
+scene.add(stageGroup);
+
+const shadowDisc = (() => {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  g.addColorStop(0, 'rgba(8, 12, 26, 0.42)');
+  g.addColorStop(0.55, 'rgba(8, 12, 26, 0.18)');
+  g.addColorStop(1, 'rgba(8, 12, 26, 0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.95, 0.56),
+    new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.72 })
+  );
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.003;
+  return m;
+})();
+stageGroup.add(shadowDisc);
+
+function roundedRectShape(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+
+// --- True 3D Chair (hidden unless posture === 'chair') ---
+function build3DChair() {
+  const group = new THREE.Group(); group.visible = false; group.scale.setScalar(0.001);
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0x1a1e35, roughness: 0.58, metalness: 0.16 });
+  const cushionMat = new THREE.MeshStandardMaterial({ color: 0x2d3258, roughness: 0.78, metalness: 0.06 });
+  const bolsterMat = new THREE.MeshStandardMaterial({ color: 0x3b4170, roughness: 0.72, metalness: 0.08 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd0d8ea, roughness: 0.24, metalness: 0.85 });
+  const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x20253a, roughness: 0.42, metalness: 0.65 });
+  const ledMat = new THREE.MeshStandardMaterial({ color: 0x4ad6ff, emissive: 0x35bfff, emissiveIntensity: 1.4, roughness: 0.3 });
+  const pillowMat = new THREE.MeshStandardMaterial({ color: 0x8a78f0, roughness: 0.82, metalness: 0.04 });
+
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.055, 16), darkMetalMat); hub.position.y = 0.075; group.add(hub);
+  for (let i = 0; i < 5; i++) {
+    const arm = new THREE.Group(); arm.rotation.y = (i / 5) * Math.PI * 2 + 0.3;
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.026, 0.26), darkMetalMat); sp.position.set(0, 0.062, 0.13); sp.rotation.x = 0.09; arm.add(sp);
+    const pn = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 10), chromeMat); pn.position.set(0, 0.038, 0.245); arm.add(pn);
+    const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.026, 14), shellMat); wh.rotation.z = Math.PI / 2; wh.position.set(0, 0.026, 0.245); arm.add(wh);
+    group.add(arm);
+  }
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.19, 16), chromeMat); stem.position.y = 0.175; group.add(stem);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.032, 0.22), darkMetalMat); plate.position.set(0, 0.26, 0); group.add(plate);
+  const seatGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.46, 0.41, 0.08), { depth: 0.06, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.026, bevelThickness: 0.022 }); seatGeo.rotateX(Math.PI / 2);
+  const seat = new THREE.Mesh(seatGeo, cushionMat); seat.position.set(0, 0.315, 0.03); group.add(seat);
+  for (const sx of [-1, 1]) {
+    const sb = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.28, 6, 12), bolsterMat); sb.rotation.x = Math.PI / 2; sb.position.set(sx * 0.21, 0.325, 0.025); group.add(sb);
+  }
+  const back = new THREE.Group(); back.position.set(0, 0.30, -0.175); back.rotation.x = -0.16; group.add(back);
+  const bs = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.44, 0.62, 0.10), { depth: 0.045, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.022, bevelThickness: 0.022 }), shellMat); bs.position.set(0, 0.34, -0.025); back.add(bs);
+  const bp = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.35, 0.52, 0.075), { depth: 0.035, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.018, bevelThickness: 0.018 }), cushionMat); bp.position.set(0, 0.33, 0.018); back.add(bp);
+  for (const sx of [-1, 1]) {
+    const w = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.44, 6, 12), bolsterMat); w.position.set(sx * 0.195, 0.32, 0.042); w.rotation.z = sx * -0.06; back.add(w);
+    const l = new THREE.Mesh(new THREE.CapsuleGeometry(0.0085, 0.46, 4, 8), ledMat); l.position.set(sx * 0.23, 0.33, 0.02); l.rotation.z = sx * -0.04; back.add(l);
+  }
+  const pl = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.24, 0.11, 0.045), { depth: 0.035, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.018, bevelThickness: 0.018 }), pillowMat); pl.position.set(0, 0.56, 0.055); back.add(pl);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.19, 10), darkMetalMat); post.position.set(sx * 0.255, 0.36, 0.02); group.add(post);
+    const pg = new THREE.ExtrudeGeometry(roundedRectShape(0.068, 0.24, 0.024), { depth: 0.02, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.01, bevelThickness: 0.01 }); pg.rotateX(Math.PI / 2);
+    const pad = new THREE.Mesh(pg, bolsterMat); pad.position.set(sx * 0.255, 0.465, 0.045); group.add(pad);
+  }
+  group.position.set(0, 0, -0.06); group.rotation.y = 0.32;
+  group.userData = { ledMat };
+  return group;
+}
+
+function makePageTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fbf4e4'; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = 'rgba(72, 62, 86, 0.32)';
+  for (let y = 34; y < 224; y += 16) ctx.fillRect(28, y, y % 48 === 2 ? 132 : 186, 4);
+  ctx.fillStyle = '#d482b8'; ctx.fillRect(28, 18, 92, 7);
+  return new THREE.CanvasTexture(c);
+}
+
+function build3DBook() {
+  const group = new THREE.Group(); group.visible = false; group.scale.setScalar(0.001);
+  const coverMat = new THREE.MeshStandardMaterial({ color: 0x6746a6, roughness: 0.56, metalness: 0.14 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xffd166, roughness: 0.3, metalness: 0.78 });
+  const pageTex = makePageTexture(); pageTex.colorSpace = THREE.SRGBColorSpace;
+  const pageMat = new THREE.MeshStandardMaterial({ map: pageTex, roughness: 0.9, side: THREE.DoubleSide });
+  const blockMat = new THREE.MeshStandardMaterial({ color: 0xf4ead4, roughness: 0.92 });
+  const ribbonMat = new THREE.MeshStandardMaterial({ color: 0xff6ea8, roughness: 0.65, side: THREE.DoubleSide });
+
+  group.add(new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.194, 0.032), coverMat));
+  for (const by of [-0.06, 0.06]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.016, 0.034), goldMat); band.position.y = by; group.add(band);
+  }
+  // Open book wings form a crisp V facing +Z (toward Chibi!). User sees purple hardcover + gold diamond crests + ribbon.
+  const buildWing = (dir) => {
+    const w = new THREE.Group(); w.rotation.y = dir * -0.42;
+    const cov = new THREE.Mesh(new THREE.BoxGeometry(0.148, 0.196, 0.014), coverMat); cov.position.set(dir * 0.075, 0, -0.010); w.add(cov);
+    const crest = new THREE.Mesh(new THREE.OctahedronGeometry(0.021, 0), goldMat);
+    crest.scale.set(1, 1.15, 0.25); crest.position.set(dir * 0.078, 0.01, -0.020); w.add(crest);
+    const blk = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.178, 0.018), blockMat); blk.position.set(dir * 0.068, 0, 0.005); w.add(blk);
+    const pg = new THREE.Mesh(new THREE.PlaneGeometry(0.128, 0.174), pageMat); pg.position.set(dir * 0.068, 0, 0.016); w.add(pg);
+    return w;
+  };
+  group.add(buildWing(-1), buildWing(1));
+  // Flipping leaf strictly rotates inside [-0.42 .. -(Math.PI - 0.42)] on the OPEN (+Z) side — NEVER clips through the back cover!
+  const flipPivot = new THREE.Group(); flipPivot.position.set(0, 0, 0.018);
+  const fg = new THREE.PlaneGeometry(0.118, 0.166, 6, 1); fg.translate(0.059, 0, 0);
+  flipPivot.add(new THREE.Mesh(fg, pageMat)); group.add(flipPivot);
+  const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(0.016, 0.105), ribbonMat); ribbon.position.set(0.006, -0.114, -0.018); ribbon.rotation.z = 0.08; group.add(ribbon);
+  group.userData = { flipPivot };
+  return group;
+}
+
+function build3DKeyboard() {
+  const group = new THREE.Group(); group.visible = false; group.scale.setScalar(0.001);
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x162444, emissive: 0x2088cc, emissiveIntensity: 0.45, transparent: true, opacity: 0.90, roughness: 0.25, metalness: 0.4 });
+  const bg = new THREE.ExtrudeGeometry(roundedRectShape(0.46, 0.17, 0.024), { depth: 0.012, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.006, bevelSegments: 2 }); bg.rotateX(Math.PI / 2);
+  group.add(new THREE.Mesh(bg, frameMat));
+  const keys = [];
+  for (const r of [{ z: -0.044, count: 9, w: 0.036 }, { z: 0, count: 7, w: 0.038 }, { z: 0.044, count: 6, w: 0.042 }]) {
+    const gap = 0.006, tw = r.count * r.w + (r.count - 1) * gap;
+    for (let i = 0; i < r.count; i++) {
+      const kMat = new THREE.MeshStandardMaterial({ color: 0x72e4ff, emissive: 0x35c4ff, emissiveIntensity: 0.55, transparent: true, opacity: 0.92, roughness: 0.2 });
+      const key = new THREE.Mesh(new THREE.BoxGeometry((r.z > 0.03 && i === 2) ? r.w * 2.1 : r.w, 0.012, 0.03), kMat);
+      key.position.set(-tw / 2 + i * (r.w + gap) + r.w / 2 - 0.015, 0.014, r.z); group.add(key); keys.push(key);
+    }
+  }
+  // Dedicated oversized glowing ENTER keycap on the right side for visible hand-press animation!
+  const enterMat = new THREE.MeshStandardMaterial({ color: 0x4affb8, emissive: 0x20e69a, emissiveIntensity: 0.75, transparent: true, opacity: 0.96, roughness: 0.18 });
+  const enterKey = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.018, 0.058), enterMat);
+  enterKey.position.set(0.165, 0.018, 0.004);
+  group.add(enterKey);
+  group.userData = { keys, enterKey, enterMat };
+  return group;
+}
+
+function build3DPortal() {
+  const group = new THREE.Group(); group.visible = false; group.scale.setScalar(0.001);
+  const outer = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.011, 10, 32), new THREE.MeshStandardMaterial({ color: 0x4ae4ff, emissive: 0x26b8ff, emissiveIntensity: 1.5, roughness: 0.2 }));
+  const inner = new THREE.Mesh(new THREE.TorusGeometry(0.082, 0.007, 10, 28), new THREE.MeshStandardMaterial({ color: 0xb68aff, emissive: 0x8a54ff, emissiveIntensity: 1.2, roughness: 0.25 }));
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.068, 0.068), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x45d8ff, emissiveIntensity: 0.9, roughness: 0.18, metalness: 0.35 }));
+  group.add(outer, inner, cube); group.userData = { outer, inner, cube };
+  return group;
+}
+
+function build3DPopcorn() {
+  const group = new THREE.Group(); group.visible = false; group.scale.setScalar(0.001);
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128; const ctx = c.getContext('2d');
+  for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 === 0 ? '#e63946' : '#fff8ee'; ctx.fillRect(i * 16, 0, 16, 128); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.04, 0.125, 16), new THREE.MeshStandardMaterial({ map: t, roughness: 0.72 })); cup.position.y = 0.062; group.add(cup);
+  const pm = new THREE.MeshStandardMaterial({ color: 0xffdf7e, roughness: 0.85 });
+  for (let i = 0; i < 14; i++) { const pf = new THREE.Mesh(new THREE.SphereGeometry(0.014 + (i % 3) * 0.004, 8, 8), pm); pf.position.set(Math.cos(i * 2.1) * ((i % 4) * 0.012), 0.126 + (i < 5 ? 0.018 : 0.004), Math.sin(i * 2.1) * ((i % 4) * 0.012)); group.add(pf); }
+  return group;
+}
+
+const chair3D = build3DChair(); stageGroup.add(chair3D);
+const popcorn3D = build3DPopcorn(); popcorn3D.position.set(0.28, 0.45, 0.12); chair3D.add(popcorn3D);
+const book3D = build3DBook();
+const keyboard3D = build3DKeyboard();
+const portal3D = build3DPortal();
+
+// --- Detached Articulated Toy Arms + Tightly Tucked Inner Torso/Skirt Core (no back bleed!) ---
+function attachArticulatedDollArms(bonesMap) {
+  const dressMat = new THREE.MeshStandardMaterial({ color: 0xD89178, roughness: 0.80, metalness: 0.0, emissive: 0x22100c, emissiveIntensity: 0.10 });
+  const coreMat = new THREE.MeshStandardMaterial({ color: 0xB8735C, roughness: 0.88, metalness: 0.0 });
+  const laceMat = new THREE.MeshStandardMaterial({ color: 0xFFF4EC, roughness: 0.74, metalness: 0.0, emissive: 0x1a1512, emissiveIntensity: 0.08 });
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xCFA288, roughness: 0.74, metalness: 0.0, emissive: 0x20110c, emissiveIntensity: 0.08 });
+
+  // Seamless flared inner dress lining strictly inside torso/waist/hips (y=0.17..0.41)
+  // Seals 100% of side armhole & skirt cuts when walking/turning sideways — never pokes under legs when sitting!
+  const sealMat = new THREE.MeshStandardMaterial({ color: 0xC98068, roughness: 0.84, emissive: 0x1e0e0a, emissiveIntensity: 0.08 });
+  if (bonesMap.Spine) {
+    const bodiceSeal = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.076, 0.175, 20), sealMat);
+    bodiceSeal.scale.set(1.18, 1.0, 0.72);
+    bodiceSeal.position.set(0, 0.042, 0.004);
+    bonesMap.Spine.add(bodiceSeal);
+  }
+  if (bonesMap.Hips) {
+    const waistBell = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.118, 0.145, 22), sealMat);
+    waistBell.scale.set(1.16, 1.0, 0.82);
+    waistBell.position.set(0, 0.014, 0.005);
+    bonesMap.Hips.add(waistBell);
+  }
+
+  for (const side of ['Left', 'Right']) {
+    const dir = side === 'Left' ? -1 : 1;
+    const armB = bonesMap[`${side}Arm`];
+    const foreB = bonesMap[`${side}ForeArm`];
+    const handB = bonesMap[`${side}Hand`];
+    if (!armB || !foreB || !handB) continue;
+
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.044, 18, 16), dressMat);
+    puff.scale.set(1.04, 1.12, 1.02);
+    puff.position.set(dir * 0.008, -0.006, 0.0);
+    armB.add(puff);
+
+    const upCap = new THREE.Mesh(new THREE.CapsuleGeometry(0.020, 0.040, 8, 14), skinMat);
+    upCap.position.set(dir * 0.019, -0.040, 0.0);
+    upCap.rotation.z = dir * 0.46;
+    armB.add(upCap);
+
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0072, 10, 20), laceMat);
+    cuff.position.set(dir * 0.019, -0.041, 0.0);
+    cuff.rotation.x = Math.PI / 2;
+    cuff.rotation.y = dir * 0.42;
+    armB.add(cuff);
+
+    foreB.add(new THREE.Mesh(new THREE.SphereGeometry(0.0195, 14, 12), skinMat));
+    const foreCap = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.046, 8, 14), skinMat);
+    foreCap.position.set(dir * 0.015, -0.034, 0.0);
+    foreCap.rotation.z = dir * 0.42;
+    foreB.add(foreCap);
+
+    handB.add(new THREE.Mesh(new THREE.SphereGeometry(0.0155, 12, 10), skinMat));
+    const palm = new THREE.Mesh(new THREE.SphereGeometry(0.023, 16, 14), skinMat);
+    palm.scale.set(0.86, 1.16, 0.62);
+    palm.position.set(dir * 0.004, -0.018, 0.002);
+    palm.rotation.z = dir * 0.14;
+    handB.add(palm);
+
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.012, 6, 10), skinMat);
+    thumb.position.set(-dir * 0.012, -0.012, 0.009);
+    thumb.rotation.z = -dir * 0.62;
+    thumb.rotation.x = -0.35;
+    handB.add(thumb);
+  }
+}
+
+// --- 2D Speaking Mouth Rig (synced to real Gemini Live audio + speech-bubble cadence!) ---
+let mouthGroup = null;
+function attachSpeakingMouth(headBone) {
+  if (!headBone) return;
+  const g = new THREE.Group();
+  g.position.set(0, 0.080, 0.214);
+  g.visible = false;
+  const rim = new THREE.Mesh(
+    new THREE.SphereGeometry(0.020, 18, 12),
+    new THREE.MeshBasicMaterial({ color: 0x5f1c28, polygonOffset: true, polygonOffsetFactor: -1 })
+  );
+  rim.scale.set(1.02, 0.62, 0.12);
+  const inner = new THREE.Mesh(
+    new THREE.SphereGeometry(0.0185, 18, 12),
+    new THREE.MeshBasicMaterial({ color: 0x9c3548, polygonOffset: true, polygonOffsetFactor: -2 })
+  );
+  inner.position.set(0, -0.0005, 0.0012);
+  inner.scale.set(0.95, 0.56, 0.12);
+  const tongue = new THREE.Mesh(
+    new THREE.SphereGeometry(0.012, 14, 10),
+    new THREE.MeshBasicMaterial({ color: 0xf48b9c, polygonOffset: true, polygonOffsetFactor: -3 })
+  );
+  tongue.position.set(0, -0.0055, 0.0024);
+  tongue.scale.set(0.98, 0.48, 0.10);
+  g.add(rim, inner, tongue);
+  headBone.add(g);
+  mouthGroup = g;
+}
+
+// --- 20-Bone Chibi Model Loader ---
+let chibiReady = false;
+const chibiRoot = new THREE.Group();
+chibiRoot.rotation.y = MODEL_YAW_OFFSET;
+stageGroup.add(chibiRoot);
+// Attach hand/body props directly to chibiRoot so they ALWAYS turn, bounce, crouch, and perch WITH her!
+chibiRoot.add(book3D);
+chibiRoot.add(keyboard3D);
+chibiRoot.add(portal3D);
+const bonesByName = {};
+const toyOverrides = {};
+
+async function loadChibiModel() {
+  try {
+    const meta = await (await fetch('/assets/chibi/chibi_meta.json?v=10')).json();
+    const buf = await (await fetch('/assets/chibi/chibi_mesh.bin?v=10')).arrayBuffer();
+    const pos = new Float32Array(buf, meta.parts.position.offset, meta.parts.position.bytes / 4);
+    const norm = new Float32Array(buf, meta.parts.normal.offset, meta.parts.normal.bytes / 4);
+    const uv = new Float32Array(buf, meta.parts.uv.offset, meta.parts.uv.bytes / 4);
+    const skinIdx = new Uint16Array(buf, meta.parts.skinIndex.offset, meta.parts.skinIndex.bytes / 2);
+    const skinWt = new Float32Array(buf, meta.parts.skinWeight.offset, meta.parts.skinWeight.bytes / 4);
+    const idx = new Uint32Array(buf, meta.parts.index.offset, meta.parts.index.bytes / 4);
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+    geom.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geom.setAttribute('skinIndex', new THREE.BufferAttribute(skinIdx, 4));
+    geom.setAttribute('skinWeight', new THREE.BufferAttribute(skinWt, 4));
+    geom.setIndex(new THREE.BufferAttribute(idx, 1));
+    geom.computeBoundingSphere();
+
+    const albedo = await new Promise((resolve) => {
+      new THREE.TextureLoader().load(
+        `/assets/chibi/${meta.textures.albedo || 'albedo_2k.png'}?v=10`,
+        (tex) => {
+          tex.flipY = TEXTURE_FLIP_Y; tex.colorSpace = THREE.SRGBColorSpace;
+          tex.generateMipmaps = false;
+          tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+          tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter;
+          resolve(tex);
+        },
+        undefined, () => resolve(null)
+      );
+    });
+
+    const mat = new THREE.MeshStandardMaterial({
+      map: albedo, roughness: 0.76, metalness: 0.0,
+      emissive: new THREE.Color(0x281816), emissiveIntensity: 0.13, side: THREE.DoubleSide
+    });
+
+    const bones = meta.bones.map((b) => {
+      const bone = new THREE.Bone(); bone.name = b.name; bonesByName[b.name] = bone; return bone;
+    });
+    meta.bones.forEach((b, i) => {
+      if (b.parent >= 0) {
+        const pp = meta.bones[b.parent].pos;
+        bones[i].position.set(b.pos[0] - pp[0], b.pos[1] - pp[1], b.pos[2] - pp[2]);
+        bones[b.parent].add(bones[i]);
+      } else {
+        bones[i].position.set(b.pos[0], b.pos[1], b.pos[2]);
+      }
+    });
+
+    attachArticulatedDollArms(bonesByName);
+    attachSpeakingMouth(bonesByName.Head);
+
+    const skinned = new THREE.SkinnedMesh(geom, mat);
+    skinned.name = 'CuteGirlChibi';
+    skinned.frustumCulled = false;
+    skinned.add(bones[0]);
+    skinned.bind(new THREE.Skeleton(bones));
+    chibiRoot.add(skinned);
+    chibiReady = true;
+    showBubble('Hey! Say "Chibi" anytime~', 'curious', '👂', 3400);
+    reportHitRects(true);
+  } catch (err) {
+    showBubble(`Model error: ${String(err.message || err)}`, 'angry', '❗', 8000);
+  }
+}
+
+// --- Strict Single-Owner Animation Priorities ---
+const PRIO = {
+  REST: 0,      // idle, sit_chair, sit_edge
+  AUTO: 1,      // walk, read_book, wave, pout, spin, play_around, type_with_user
+  USER: 2,      // explicit tool/chat/reaction animations (typing, open_app, arrange, minimize, maximize, jump_happy, sad_pout)
+  TRANS: 3,     // uninterruptible spatial transitions (climb_up, climb_down, fall, angry_fall)
+  HARD: 4       // physical override (drag, paused)
+};
+
+// --- State ---
+const state = {
+  screen: { x: 0, y: 0, w: 1536, h: 816, scale: 1.25 },
+  scale: 0.72,
+  winX: 1166,
+  winY: 396,
+  targetX: null,
+  vy: 0,
+  vx: 0,
+  isDragging: false,
+  dragVelX: 0,
+
+  // Strict FSM
+  posture: 'floor',      // 'floor' | 'chair' | 'perch'
+  anim: 'idle',
+  animPriority: PRIO.REST,
+  animUntil: 0,
+  queuedAction: null,    // executes only AFTER climb_down lands!
+
+  // Spatial sub-machines
+  climbTarget: null,     // { hwnd, targetX, targetY, winX, winY, w, phase: 'walk_to_x' | 'ascending' }
+  hopDown: null,         // { phase: 'prep' | 'hop' | 'land', timer: 0, destX: null }
+  fallMode: 'none',      // 'none' | 'angry' | 'drop'
+  anchorHwnd: null, anchorWinX: 0, anchorWinY: 0, anchorMissed: 0,
+
+  // Mood
+  mood: 'curious',
+  moodUntil: performance.now() + 26000,
+  facingYaw: 0,
+
+  // Settings synced with Settings window
+  autoMovieChair: true,
+  autoClimb: true,
+  pauseInFullscreen: true,
+  alwaysOnTop: true,
+  typeWithUser: true,
+  cursorReact: true,
+  iconPlay: true,
+  voiceEnabled: false,
+  paused: false,
+  onDesktop: false,
+
+  // Live telemetry (typing + event-based mouse reactions — NO nonstop cursor staring!)
+  typingActive: false,
+  lastTypingSeenAt: 0,
+  cursorX: 0, cursorY: 0, prevCursorX: 0, prevCursorY: 0, prevCursorAt: 0,
+  glanceUntil: 0, glanceYaw: 0, glancePitch: 0,
+  headpatLastDir: 0, headpatSwipes: 0, headpatWindowAt: 0, headpatCooldownAt: 0,
+  shakeLastDir: 0, shakeSwipes: 0, shakeWindowAt: 0, shakeCooldownAt: 0,
+  lastClickSeq: -1, clickTimes: [], clickBurstCooldownAt: 0,
+  dragWatchDist: 0, dragStartX: 0, dragStartY: 0, dragReactCooldownAt: 0,
+  swooshCooldownAt: 0, hoverStartAt: 0, hoverCooldownAt: 0,
+  lastIconPlayAt: performance.now() + 90000,
+  lastBodyReportAt: 0,
+  pressEnterStartAt: 0,
+  pressEnterSparked: false,
+  pendingIconMoves: null,
+  iconTask: null,        // { queue, idx, phase: 'approach' | 'reach' | 'carry' | 'return', targetX, targetY, destIconX, destIconY, timer, workW, workH, committed }
+  cornerMove: null,      // { targetX, targetY, topCorner: boolean }
+  pushIconStartAt: 0,
+  pushIconCommitted: false,
+  talkUntil: 0,
+  mouthOpenAmount: 0,
+  stayInCenter: false,
+
+  movieMode: false, movieTitle: '',
+  followUpUntil: 0,
+  menuOpen: false, chatOpen: false,
+  idleNextAt: performance.now() + 7500,
+  lastWinPollAt: 0, lastTelemAt: 0, lastMoveSentAt: 0, lastRectSentAt: 0, lastAutoClimbAt: 0, lastStateSyncAt: 0,
+  windows: [], seenHwnds: null, history: [], angryUntil: 0, busySpeaking: false
+};
+
+// Props strictly follow active FSM state — zero mixed/leaking props!
+function syncPropsWanted() {
+  state.chairWanted = state.posture === 'chair' && state.anim !== 'fall' && state.anim !== 'drag' && state.anim !== 'climb_up' && state.anim !== 'climb_down';
+  state.bookWanted = state.anim === 'read_book';
+  state.kbWanted = state.anim === 'typing' || state.anim === 'type_with_user' || state.anim === 'press_enter';
+  state.portalWanted = state.anim === 'open_app';
+}
+state.chairScale = 0; state.bookScale = 0; state.kbScale = 0; state.portalScale = 0;
+state.chairWanted = false; state.bookWanted = false; state.kbWanted = false; state.portalWanted = false;
+
+function restingAnimForPosture() {
+  if (state.posture === 'perch' && state.anchorHwnd !== null) return 'sit_edge';
+  if (state.posture === 'chair') return 'sit_chair';
+  return 'idle';
+}
+
+function hipsEdgeOffsetPx() { return Math.round(0.14 * PX_PER_UNIT * state.scale); }
+function sitEdgeHipsScreenY() { return FEET_SCREEN_Y - hipsEdgeOffsetPx(); }
+function floorWinY() { return state.screen.y + state.screen.h - WIN_H; }
+function sidePadPx() { return Math.round(WIN_W / 2 - 58 * state.scale); }
+function topCornerWinY() {
+  const headTopFromTop = FEET_SCREEN_Y - 1.02 * PX_PER_UNIT * state.scale;
+  return state.screen.y - Math.round(headTopFromTop - 6);
+}
+function clampWinX(x) {
+  const pad = sidePadPx();
+  return clamp(x, state.screen.x - pad, state.screen.x + state.screen.w - WIN_W + pad);
+}
+function clampWinY(y) {
+  return clamp(y, topCornerWinY(), floorWinY());
+}
+function cornerCoords(where) {
+  const pad = sidePadPx();
+  const leftX = state.screen.x - pad + 4;
+  const rightX = state.screen.x + state.screen.w - WIN_W + pad - 4;
+  if (where === 'top_left') return { x: leftX, y: topCornerWinY(), topCorner: true };
+  if (where === 'top_right') return { x: rightX, y: topCornerWinY(), topCorner: true };
+  if (where === 'bottom_left') return { x: leftX, y: floorWinY(), topCorner: false };
+  return { x: rightX, y: floorWinY(), topCorner: false };
+}
+
+// STRICT edge-only X target picker — reaches true desktop left/right corners, never camps in center!
+function pickEdgeX(preferredSide = null) {
+  const pad = sidePadPx();
+  const leftMin = state.screen.x - pad + 4;
+  const leftMax = state.screen.x + Math.max(12, Math.round(state.screen.w * 0.08));
+  const rightMin = state.screen.x + state.screen.w - WIN_W - Math.max(12, Math.round(state.screen.w * 0.06));
+  const rightMax = state.screen.x + state.screen.w - WIN_W + pad - 4;
+  const curCenter = state.winX + WIN_W / 2;
+  const onLeft = curCenter < state.screen.x + state.screen.w / 2;
+  const side = preferredSide || (Math.random() < 0.72 ? (onLeft ? 'left' : 'right') : (onLeft ? 'right' : 'left'));
+  const raw = side === 'left'
+    ? leftMin + Math.random() * Math.max(1, leftMax - leftMin)
+    : rightMin + Math.random() * Math.max(1, rightMax - rightMin);
+  return clampWinX(raw);
+}
+
+function updateBubblePosition() {
+  const headH = 1.04 * PX_PER_UNIT * state.scale;
+  const chairExtra = state.chairWanted ? 22 * state.scale : 0;
+  bubbleEl.style.bottom = `${clamp(Math.round((WIN_H - FEET_SCREEN_Y) + headH + chairExtra + 14), 108, 300)}px`;
+}
+
+function setScale(nextScale, save = true) {
+  state.scale = clamp(Number(nextScale) || 0.72, 0.48, 1.45);
+  stageGroup.scale.setScalar(state.scale);
+  updateBubblePosition();
+  if (state.posture === 'perch' && state.anchorHwnd !== null) {
+    state.winY = clamp(state.anchorWinY - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY());
+    pushWindowPos(true);
+  }
+  reportHitRects(true);
+  if (save) {
+    void fetch(`${API_BASE}/api/companion/state`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scale: Number(state.scale.toFixed(2)) })
+    }).catch(() => {});
+  }
+}
+
+// --- Bubble & Particles ---
+let bubbleTimer = null;
+function showBubble(text, mood = 'neutral', emoji = '', durationMs = 4200) {
+  if (!text || state.paused) return;
+  const clean = String(text).replace(/[*_"`]/g, '').trim();
+  if (!clean) return;
+  updateBubblePosition();
+  bubbleEl.textContent = emoji && !clean.includes(emoji) ? `${clean} ${emoji}` : clean;
+  bubbleEl.className = `kc-bubble mood-${mood}`;
+  // Drive cute speaking mouth cadence for real spoken replies (skip silent "Listening…" / "Typing…" status pills)
+  if (!/^(listening|typing)[….\s]*$/i.test(clean)) {
+    state.talkUntil = performance.now() + clamp(clean.length * 52, 850, 3800);
+  }
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => { bubbleEl.classList.add('is-hidden'); reportHitRects(true); }, durationMs);
+  reportHitRects(true);
+}
+
+function spawnParticles(emojis, count = 4, drop = false) {
+  if (state.paused) return;
+  const list = Array.isArray(emojis) ? emojis : [emojis];
+  const baseTop = clamp(FEET_SCREEN_Y - 195 * state.scale, 130, 310);
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement('div');
+    el.className = drop ? 'kc-particle is-drop' : 'kc-particle';
+    el.textContent = list[i % list.length];
+    el.style.left = `${130 + Math.random() * 80}px`;
+    el.style.top = `${baseTop + (drop ? -12 : 12) + Math.random() * 26}px`;
+    el.style.setProperty('--dx', `${(Math.random() - 0.5) * 65}px`);
+    el.style.animationDelay = `${i * 0.08}s`;
+    particlesEl.appendChild(el);
+    setTimeout(() => el.remove(), 1700);
+  }
+}
+bubbleEl.addEventListener('click', () => { bubbleEl.classList.add('is-hidden'); reportHitRects(true); });
+
+// --- Window Position & Hit Rects ---
+function pushWindowPos(force = false) {
+  const now = performance.now();
+  if (!force && now - state.lastMoveSentAt < 14) return;
+  state.lastMoveSentAt = now;
+  void invoke('move_companion', { x: state.winX, y: state.winY });
+}
+function rectFromEl(el) {
+  if (!el || el.classList.contains('is-hidden')) return null;
+  const r = el.getBoundingClientRect();
+  return (r.width < 2 || r.height < 2) ? null : { x: r.left - 4, y: r.top - 4, w: r.width + 8, h: r.height + 8 };
+}
+function reportHitRects(force = false) {
+  if (state.paused) return;
+  const now = performance.now();
+  if (!force && now - state.lastRectSentAt < 120) return;
+  state.lastRectSentAt = now;
+  const halfW = (state.chairScale > 0.2 ? 96 : 68) * state.scale;
+  const bodyH = Math.max(108, 224 * state.scale);
+  const rects = [{ x: Math.round(WIN_W / 2 - halfW), y: Math.round(FEET_SCREEN_Y - bodyH + 14), w: Math.round(halfW * 2), h: Math.round(bodyH + 8) }];
+  for (const el of [bubbleEl, menuEl, chatForm]) { const rr = rectFromEl(el); if (rr) rects.push(rr); }
+  void invoke('set_hit_rects', { rects });
+}
+
+// --- Strict FSM Transitions (Single Owner, Zero Overlap!) ---
+function startAnim(name, durationMs = 0, priority = PRIO.AUTO, force = false) {
+  const now = performance.now();
+  const expired = state.animUntil > 0 && now >= state.animUntil;
+  if (!force) {
+    if (state.animPriority === PRIO.HARD && priority < PRIO.HARD) return false;
+    if (state.animPriority === PRIO.TRANS && priority < PRIO.TRANS) return false;
+    if (!expired && priority < state.animPriority) return false;
+  }
+  state.anim = name;
+  state.animPriority = priority;
+  state.animUntil = durationMs > 0 ? now + durationMs : 0;
+  syncPropsWanted();
+  updateBubblePosition();
+  reportHitRects(true);
+  return true;
+}
+
+function setMood(m, durationMs = 30000) {
+  state.mood = m;
+  state.moodUntil = performance.now() + durationMs;
+}
+
+function clearAnchor() {
+  state.anchorHwnd = null;
+  state.anchorMissed = 0;
+  if (state.posture === 'perch') state.posture = 'floor';
+}
+
+function startClimbDown(afterAction = null, silent = false) {
+  if (state.posture !== 'perch' || state.animPriority >= PRIO.TRANS) {
+    if (afterAction) afterAction();
+    return false;
+  }
+  state.queuedAction = afterAction;
+  state.climbTarget = null;
+  state.targetX = null;
+  state.anchorHwnd = null;
+  state.anchorMissed = 0;
+  const edgeX = pickEdgeX();
+  state.hopDown = { phase: 'prep', timer: 0, destX: edgeX };
+  state.vy = 0;
+  state.vx = 0;
+  startAnim('climb_down', 0, PRIO.TRANS, true);
+  if (!silent) showBubble(pick(HOP_DOWN_LINES), 'curious', '✨', 2400);
+  return true;
+}
+
+function sitChair(silent = false, forMovie = false, durationMs = 15000, priority = PRIO.AUTO) {
+  if (state.posture === 'perch') {
+    return startClimbDown(() => sitChair(silent, forMovie, durationMs, Math.max(priority, PRIO.USER)), silent);
+  }
+  if (state.animPriority >= PRIO.TRANS && priority < PRIO.TRANS) return false;
+  state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
+  state.posture = 'chair';
+  state.winY = floorWinY(); pushWindowPos(true);
+  startAnim('sit_chair', forMovie ? 0 : durationMs, priority, priority >= PRIO.USER);
+  setMood(forMovie ? 'cozy' : 'bored', 25000);
+  if (!silent) showBubble(forMovie ? pick(MOVIE_LINES) : pick(CHAIR_LINES), forMovie ? 'cozy' : 'bored', forMovie ? '🍿' : '', 3400);
+  return true;
+}
+
+function standUp(silent = false, priority = PRIO.USER) {
+  if (state.posture === 'perch') {
+    return startClimbDown(null, silent);
+  }
+  state.posture = 'floor';
+  state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0;
+  state.winY = floorWinY(); pushWindowPos(true);
+  startAnim('idle', 0, PRIO.REST, priority >= PRIO.USER);
+  if (!silent) showBubble('Okay, up~', 'neutral', '', 2000);
+  return true;
+}
+
+function readBook(silent = false, priority = PRIO.AUTO) {
+  if (state.animPriority >= PRIO.TRANS) return false;
+  if (!startAnim('read_book', 14000, priority, priority >= PRIO.USER)) return false;
+  setMood('focused', 16000);
+  if (!silent) showBubble(pick(BOOK_LINES), 'cozy', '📖', 3200);
+  return true;
+}
+
+function triggerAngryFall(reasonLine = null) {
+  if (state.fallMode === 'angry' && state.anim === 'fall') return;
+  clearAnchor();
+  state.climbTarget = null; state.hopDown = null; state.queuedAction = null;
+  state.posture = 'floor';
+  state.fallMode = 'angry';
+  state.vy = 40;
+  state.vx = 0;
+  setMood('angry', 14000);
+  state.angryUntil = performance.now() + 4500;
+  startAnim('fall', 0, PRIO.TRANS, true);
+  showBubble(reasonLine || pick(FALL_ANGRY_LINES), 'angry', '💢', 5000);
+  spawnParticles(['💢', '❗', '💨'], 5, true);
+}
+
+function isClimbableWindowed(w) {
+  if (!w || w.minimized || w.maximized || w.w < 240 || w.h < 140) return false;
+  return w.y >= state.screen.y + 45 && (w.y - sitEdgeHipsScreenY()) < floorWinY() - 36;
+}
+
+function climbWindow(win, customMsg = null, priority = PRIO.AUTO) {
+  if (!isClimbableWindowed(win)) return false;
+  if (state.animPriority >= PRIO.TRANS && priority < PRIO.TRANS) return false;
+  if (state.animPriority > priority && state.anim !== 'idle' && state.anim !== 'sit_edge' && state.anim !== 'sit_chair') return false;
+  clearAnchor();
+  state.posture = 'floor';
+  state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
+  // Sit near the LEFT or RIGHT corner of the window titlebar — avoids center & close buttons!
+  const preferRight = (win.x + win.w / 2) > (state.screen.x + state.screen.w / 2);
+  const rawSeatX = preferRight
+    ? Math.max(win.x + 70, win.x + win.w - 190)
+    : Math.min(win.x + win.w - 170, win.x + 92);
+  state.climbTarget = {
+    hwnd: win.hwnd,
+    targetX: clampWinX(rawSeatX - WIN_W / 2),
+    targetY: clamp(win.y - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY()),
+    winX: win.x, winY: win.y, w: win.w,
+    phase: 'walk_to_x'
+  };
+  state.lastAutoClimbAt = performance.now();
+  startAnim('walk', 0, PRIO.TRANS, true);
+  setMood('curious', 18000);
+  showBubble(customMsg || pick(CLIMB_LINES), 'curious', '🧗', 2600);
+  return true;
+}
+
+function climbRandomTab() {
+  const cands = state.windows.filter(isClimbableWindowed);
+  return cands.length ? climbWindow(pick(cands)) : false;
+}
+
+function resetToTaskbar() {
+  if (state.posture === 'perch') {
+    return startClimbDown(() => {
+      state.targetX = pickEdgeX('right');
+      startAnim('walk', 0, PRIO.USER, true);
+    }, false);
+  }
+  state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
+  state.posture = 'floor';
+  state.winX = pickEdgeX('right');
+  state.winY = floorWinY(); pushWindowPos(true);
+  startAnim('wave', 2200, PRIO.USER, true);
+}
+
+// --- Window Polling: Auto-Climb Windowed Tabs + Tab-Close Angry Fall + Active-Only Movie Detection ---
+const MOVIE_RE = /\b(netflix|prime video|amazon prime|hotstar|jiohotstar|disney\+?|vlc|mpv|mpc-hc|plex|crunchyroll|potplayer|movies?\s*&\s*tv|media player|kodi|stremio)\b/i;
+const EDITOR_RE = /visual studio code|antigravity|powershell|cmd\.exe|terminal|notepad|cursor/i;
+
+function findLandingWindowBelow(curHipsY, centerX) {
+  let best = null;
+  for (const w of state.windows) {
+    if (w.minimized || w.maximized || w.w < 180) continue;
+    if (w.y >= curHipsY - 12 && w.y <= state.screen.y + state.screen.h - 40 && centerX >= w.x + 24 && centerX <= w.x + w.w - 24) {
+      if (!best || w.y < best.y) best = w;
+    }
+  }
+  return best;
+}
+
+async function pollWindows() {
+  if (state.paused) return;
+  try {
+    const list = await invoke('list_windows');
+    if (!Array.isArray(list)) return;
+    state.windows = list;
+
+    const currentSet = new Set(list.map((w) => w.hwnd));
+    if (state.seenHwnds === null) {
+      state.seenHwnds = currentSet;
+    } else {
+      const now = performance.now();
+      const canAutoClimb = state.autoClimb && state.animPriority === PRIO.REST && state.posture === 'floor' &&
+        !state.isDragging && !state.chatOpen && !state.menuOpen && !state.movieMode &&
+        (now - state.lastAutoClimbAt > 14000);
+      if (canAutoClimb) {
+        const freshWin = list.find((w) => !state.seenHwnds.has(w.hwnd) && isClimbableWindowed(w));
+        if (freshWin) climbWindow(freshWin, 'Ooh, new window! Climbing up~', PRIO.AUTO);
+      }
+      state.seenHwnds = currentSet;
+    }
+
+    // Track anchored window seamlessly — trigger angry fall ONLY when user closes/minimizes/yanks tab away!
+    if (state.posture === 'perch' && state.anchorHwnd !== null && !state.isDragging && state.anim !== 'climb_down') {
+      const found = list.find((w) => w.hwnd === state.anchorHwnd);
+      if (!found || found.minimized || found.maximized) {
+        state.anchorMissed += 1;
+        if (found?.minimized || found?.maximized || state.anchorMissed >= 2) triggerAngryFall();
+      } else {
+        const dx = found.x - state.anchorWinX, dy = found.y - state.anchorWinY;
+        const cx = state.winX + WIN_W / 2;
+        if (dy > 42 || cx < found.x + 12 || cx > found.x + found.w - 12) {
+          triggerAngryFall();
+        } else {
+          state.anchorMissed = 0;
+          if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
+            state.winX = clampWinX(state.winX + dx);
+            state.winY = clamp(state.winY + dy, state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY());
+            state.anchorWinX = found.x; state.anchorWinY = found.y;
+            pushWindowPos(true);
+          }
+        }
+      }
+    }
+
+    // Active-window-only movie mode (only in windowed mode — fullscreen games/video auto-pause via Rust!)
+    const active = list.find((w) => w.active && !w.minimized && !w.maximized);
+    const detected = Boolean(active && !EDITOR_RE.test(active.title || '') && MOVIE_RE.test(active.title || ''));
+    const wasMovie = state.movieMode;
+    state.movieMode = detected; state.movieTitle = detected ? active.title : '';
+    if (detected && !wasMovie && state.autoMovieChair && state.posture === 'floor' && state.animPriority <= PRIO.AUTO && !state.isDragging) {
+      sitChair(false, true, 0, PRIO.AUTO);
+    } else if (!detected && wasMovie && state.posture === 'chair' && state.anim === 'sit_chair') {
+      standUp(true, PRIO.AUTO);
+    }
+  } catch {}
+}
+
+// --- Turn Handling ---
+function applyBackendReply(data, sourceTranscript = null) {
+  if (!data?.ok) { showBubble(data?.error || 'Could not reach Gemini.', 'sad', '💧', 4800); return; }
+  if (data.followUpSeconds !== undefined) state.followUpUntil = data.followUpSeconds > 0 ? performance.now() + data.followUpSeconds * 1000 : 0;
+  if (sourceTranscript) state.history.push({ role: 'user', text: sourceTranscript });
+  state.history.push({ role: 'model', text: data.reply });
+  state.history = state.history.slice(-16);
+
+  if (data.voiceToggle === 'on') void startVoice();
+  else if (data.voiceToggle === 'off') stopVoice();
+
+  const em = data.emotion || 'neutral';
+  setMood(em, 20000);
+  showBubble(data.reply, em, data.bubbleEmoji || '', 5400);
+  if (em === 'happy' || em === 'excited') spawnParticles(['💖', '✨'], 3);
+  else if (em === 'sad') spawnParticles(['💧'], 3, true);
+  else if (em === 'angry') spawnParticles(['💢'], 3);
+  if (data.iconMoves && Array.isArray(data.iconMoves) && data.iconMoves.length) {
+    startIconPushSequence(data.iconMoves, data.iconWorkArea || null);
+    return;
+  }
+  applyBackendAnim(data.animation, data.targetX, data.moveTo);
+}
+
+function moveToWhere(where, targetNormX = null) {
+  const run = () => {
+    state.stayInCenter = where === 'center';
+    state.iconTask = null;
+    state.cornerMove = null;
+    if (where === 'climb_tab') { climbRandomTab(); return; }
+    if (where === 'climb_down') { startClimbDown(null, false); return; }
+
+    // True 4 desktop corners (bottom edges + top edges!)
+    if (['top_left', 'top_right', 'bottom_left', 'bottom_right', 'corner'].includes(where)) {
+      const resolved = where === 'corner'
+        ? pick(['top_left', 'top_right', 'bottom_left', 'bottom_right'])
+        : where;
+      const c = cornerCoords(resolved);
+      state.cornerMove = { targetX: c.x, targetY: c.y, topCorner: c.topCorner };
+      state.posture = 'floor';
+      state.targetX = null;
+      startAnim(c.topCorner ? 'climb_up' : 'walk', 0, PRIO.TRANS, true);
+      return;
+    }
+
+    let destX;
+    if (where === 'center') destX = clampWinX(state.screen.x + state.screen.w * 0.5 - WIN_W / 2);
+    else if (where === 'left') destX = cornerCoords('bottom_left').x;
+    else if (where === 'right') destX = cornerCoords('bottom_right').x;
+    else if (where === 'across') {
+      const onLeft = (state.winX + WIN_W / 2) < (state.screen.x + state.screen.w / 2);
+      destX = cornerCoords(onLeft ? 'bottom_right' : 'bottom_left').x;
+    } else if (Number.isFinite(targetNormX)) {
+      destX = targetNormX < 0.25 ? cornerCoords('bottom_left').x : targetNormX > 0.75 ? cornerCoords('bottom_right').x : clampWinX(state.screen.x + state.screen.w * targetNormX - WIN_W / 2);
+    } else destX = pickEdgeX();
+    state.posture = 'floor';
+    state.winY = floorWinY();
+    state.targetX = destX;
+    startAnim('walk', 0, PRIO.USER, true);
+  };
+  if (state.posture === 'perch') startClimbDown(run, true);
+  else run();
+}
+
+function iconToWinPos(ix, iy, workArea) {
+  // Map Windows physical desktop icon coordinates to logical CSS window coordinates so Chibi's hand touches the icon!
+  const waW = Math.max(1, workArea?.w || state.screen.w * (state.screen.scale || 1));
+  const waH = Math.max(1, workArea?.h || state.screen.h * (state.screen.scale || 1));
+  const lx = state.screen.x + (Number(ix || 0) / waW) * state.screen.w + 36;
+  const ly = state.screen.y + (Number(iy || 0) / waH) * state.screen.h + 36;
+  const handOffsetY = FEET_SCREEN_Y - Math.round(92 * state.scale);
+  const standRight = lx < state.screen.x + state.screen.w * 0.5;
+  const sideGap = Math.round(48 * state.scale);
+  return {
+    x: clampWinX(lx + (sideGap * (standRight ? 1 : -1)) - WIN_W / 2),
+    y: clampWinY(ly - handOffsetY),
+    faceDir: standRight ? -1 : 1
+  };
+}
+
+function startIconPushSequence(moves, workArea = null) {
+  if (!Array.isArray(moves) || !moves.length) return;
+  const begin = () => {
+    state.cornerMove = null;
+    state.climbTarget = null;
+    state.hopDown = null;
+    state.targetX = null;
+    state.posture = 'floor';
+    const first = moves[0];
+    const startPt = iconToWinPos(first.fromX ?? first.x, first.fromY ?? first.y, workArea);
+    state.iconTask = {
+      queue: moves,
+      idx: 0,
+      phase: 'approach',
+      workArea,
+      targetX: startPt.x,
+      targetY: startPt.y,
+      faceDir: startPt.faceDir,
+      timer: 0,
+      committed: false,
+      returnX: pickEdgeX(),
+      returnY: floorWinY()
+    };
+    startAnim('walk', 0, PRIO.TRANS, true);
+  };
+  if (state.posture === 'perch') startClimbDown(begin, true);
+  else begin();
+}
+
+function applyBackendAnim(anim, targetNormX, moveTo = null) {
+  if (!anim || anim === 'none') return;
+  if (anim === 'move_to') { moveToWhere(moveTo || 'across', targetNormX); return; }
+  if (anim === 'climb_tab') { climbRandomTab(); return; }
+  if (anim === 'climb_and_read') {
+    const cands = state.windows.filter(isClimbableWindowed);
+    if (cands.length) {
+      state.queuedAction = () => readBook(false, PRIO.USER);
+      climbWindow(pick(cands), 'Climbing up to read~', PRIO.USER);
+    } else readBook(false, PRIO.USER);
+    return;
+  }
+  if (anim === 'press_enter') {
+    state.pressEnterStartAt = performance.now();
+    state.pressEnterSparked = false;
+    startAnim('press_enter', 1150, PRIO.USER, true);
+    return;
+  }
+  if (anim === 'sit_chair') { sitChair(true, state.movieMode, state.movieMode ? 0 : 15000, PRIO.USER); return; }
+  if (anim === 'stand') { standUp(true, PRIO.USER); return; }
+  if (anim === 'read_book') { readBook(true, PRIO.USER); return; }
+
+  const durMap = { typing: 3400, open_app: 3200, arrange: 2600, minimize: 2200, maximize: 2200, wave: 2800, jump_happy: 2600, sad_pout: 3800, angry_stomp: 2800, pout: 2600, play_around: 3000, spin: 2200, bow: 1900, stretch: 2400, nod: 1400, shake_head: 1400, dance: 4200, push_icon: 1200 };
+  const needsFloor = ['arrange', 'minimize', 'maximize', 'open_app', 'jump_happy', 'sad_pout', 'angry_stomp', 'play_around', 'spin', 'bow', 'dance'].includes(anim);
+  const runIt = () => {
+    if (Number.isFinite(targetNormX) && state.posture === 'floor') {
+      state.targetX = targetNormX < 0.5 ? pickEdgeX('left') : pickEdgeX('right');
+    }
+    startAnim(anim, durMap[anim] || 2600, PRIO.USER, false);
+  };
+  if (needsFloor && state.posture === 'perch') startClimbDown(runIt, true);
+  else runIt();
+}
+
+// --- Settings Live Sync ---
+async function syncSettings() {
+  try {
+    const res = await fetch(`${API_BASE}/api/companion/state`);
+    const json = await res.json();
+    const st = json?.state;
+    if (!json?.ok || !st) return;
+    if (Number.isFinite(Number(st.scale)) && Math.abs(st.scale - state.scale) > 0.01) setScale(st.scale, false);
+    if (typeof st.autoMovieChair === 'boolean') state.autoMovieChair = st.autoMovieChair;
+    if (typeof st.autoClimb === 'boolean') state.autoClimb = st.autoClimb;
+    if (typeof st.typeWithUser === 'boolean') state.typeWithUser = st.typeWithUser;
+    if (typeof st.cursorReact === 'boolean') state.cursorReact = st.cursorReact;
+    if (typeof st.iconPlay === 'boolean') state.iconPlay = st.iconPlay;
+    if (typeof st.pauseInFullscreen === 'boolean' && st.pauseInFullscreen !== state.pauseInFullscreen) {
+      state.pauseInFullscreen = st.pauseInFullscreen;
+      void invoke('set_pause_fullscreen', { enabled: state.pauseInFullscreen });
+    }
+    if (typeof st.alwaysOnTop === 'boolean' && st.alwaysOnTop !== state.alwaysOnTop) {
+      state.alwaysOnTop = st.alwaysOnTop;
+      void invoke('set_always_on_top', { enabled: state.alwaysOnTop });
+    }
+    if (typeof st.voiceEnabled === 'boolean' && st.voiceEnabled !== state.voiceEnabled) {
+      if (st.voiceEnabled) void startVoice();
+      else stopVoice();
+    }
+  } catch {}
+}
+
+// --- Telemetry: Privacy-Safe Typing Pulse + Global Cursor Tracking & Reactions + Fullscreen Check ---
+async function pollTelemetry() {
+  try {
+    const t = await invoke('get_companion_telemetry');
+    if (!t) return;
+    if (t.screen && t.screen.w > 200) state.screen = t.screen;
+    if (t.paused !== state.paused) {
+      setFullscreenPaused(Boolean(t.paused));
+      if (t.paused) return;
+    }
+    if (state.paused) return;
+    if (typeof t.on_desktop === 'boolean') state.onDesktop = t.on_desktop;
+
+    // 1. Type With Me!
+    const now = performance.now();
+    if (state.typeWithUser && t.typing_active && !state.chatOpen && !state.isDragging) {
+      state.lastTypingSeenAt = now;
+      if (!state.typingActive) {
+        state.typingActive = true;
+        if (state.animPriority === PRIO.REST && !['climb_up', 'climb_down', 'fall', 'angry_fall', 'read_book', 'walk'].includes(state.anim)) {
+          startAnim('type_with_user', 2000, PRIO.AUTO, false);
+        }
+      } else if (state.anim === 'type_with_user') {
+        state.animUntil = now + 1800;
+      }
+    } else if (state.typingActive && now - state.lastTypingSeenAt > 1700) {
+      state.typingActive = false;
+      if (state.anim === 'type_with_user') {
+        state.animUntil = 0;
+        startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      }
+    }
+
+    // 2. Event-Based Mouse Reactions (NEVER stares constantly — glances & speaks when you DO something!)
+    if (state.cursorReact) {
+      const cx = t.cursor_x, cy = t.cursor_y;
+      const headX = t.win_x + WIN_W / 2;
+      const headY = t.win_y + FEET_SCREEN_Y - 148 * state.scale;
+      const dx = cx - headX, dy = cy - headY;
+      const dist = Math.hypot(dx, dy);
+      const lookYaw = clamp(Math.atan2(dx, 320) * 0.9, -0.44, 0.44);
+      const lookPitch = clamp(Math.atan2(dy, 360) * 0.65, -0.24, 0.28);
+      const glanceAt = (ms = 1800) => {
+        state.glanceYaw = lookYaw;
+        state.glancePitch = lookPitch;
+        state.glanceUntil = now + ms;
+      };
+
+      const dtSec = Math.max(0.016, (now - (state.prevCursorAt || now)) / 1000);
+      const speed = state.prevCursorAt ? Math.hypot(cx - state.prevCursorX, cy - state.prevCursorY) / dtSec : 0;
+      const moveX = cx - state.prevCursorX;
+      state.prevCursorX = cx; state.prevCursorY = cy; state.prevCursorAt = now;
+
+      // Track real click bursts (privacy-safe click_seq counter from Rust!)
+      if (typeof t.click_seq === 'number') {
+        if (state.lastClickSeq < 0) state.lastClickSeq = t.click_seq;
+        else if (t.click_seq !== state.lastClickSeq) {
+          const delta = Math.max(1, (t.click_seq - state.lastClickSeq) >>> 0);
+          state.lastClickSeq = t.click_seq;
+          for (let k = 0; k < Math.min(delta, 4); k++) state.clickTimes.push(now);
+          state.clickTimes = state.clickTimes.filter((ts) => now - ts < 1600);
+          if (dist < 190) glanceAt(1400);
+          if (state.clickTimes.length >= 5 && now > state.clickBurstCooldownAt && state.animPriority <= PRIO.AUTO) {
+            state.clickTimes = [];
+            state.clickBurstCooldownAt = now + 22000;
+            glanceAt(2200);
+            setMood('curious', 8000);
+            showBubble(pick(['Click click click! Busy clicking?', 'Whoa, rapid clicking!']), 'curious', '🖱️', 2800);
+          }
+        }
+      }
+
+      // Dragging something near her
+      if (t.lbtn_down && !state.isDragging) {
+        if (!state.dragWatchDist) { state.dragStartX = cx; state.dragStartY = cy; state.dragWatchDist = 1; }
+        else if (dist < 260 && Math.hypot(cx - state.dragStartX, cy - state.dragStartY) > 130 && now > state.dragReactCooldownAt && state.animPriority <= PRIO.AUTO) {
+          state.dragReactCooldownAt = now + 20000;
+          glanceAt(2200);
+          showBubble(pick(['Ooh, moving stuff around?', 'Reorganizing things?']), 'curious', '👀', 2800);
+        }
+      } else {
+        state.dragWatchDist = 0;
+      }
+
+      // Vigorous mouse shake anywhere on screen!
+      if (Math.abs(moveX) > 18 && speed > 720) {
+        const dir = Math.sign(moveX);
+        if (state.shakeLastDir && dir !== state.shakeLastDir) {
+          if (now - state.shakeWindowAt > 950) { state.shakeSwipes = 1; state.shakeWindowAt = now; }
+          else state.shakeSwipes += 1;
+        }
+        state.shakeLastDir = dir;
+        if (state.shakeSwipes >= 4 && now > state.shakeCooldownAt && state.animPriority <= PRIO.AUTO) {
+          state.shakeSwipes = 0;
+          state.shakeCooldownAt = now + 18000;
+          glanceAt(2400);
+          setMood('pouty', 8000);
+          showBubble('Hey! Stop shaking the mouse, dizzy~', 'pouty', '😵', 3000);
+        }
+      }
+
+      // Fast swoosh right past Chibi
+      if (speed > 1350 && dist < 155 && now > state.swooshCooldownAt && state.animPriority <= PRIO.AUTO) {
+        state.swooshCooldownAt = now + 8500;
+        glanceAt(1900);
+        setMood('curious', 8000);
+        showBubble(pick(['Whoa! Fast mouse! 💨', 'Ack, zoomed right past me!']), 'curious', '💨', 2400);
+        spawnParticles(['❗'], 1);
+      }
+
+      // Head-rub / pet reaction
+      const overHead = Math.abs(dx) < 62 * state.scale + 24 && Math.abs(dy) < 52 * state.scale + 20;
+      if (overHead && !state.isDragging && state.animPriority <= PRIO.AUTO) {
+        if (!state.hoverStartAt) state.hoverStartAt = now;
+        if (Math.abs(moveX) > 4) {
+          const dir = Math.sign(moveX);
+          if (state.headpatLastDir && dir !== state.headpatLastDir) {
+            if (now - state.headpatWindowAt > 1400) { state.headpatSwipes = 1; state.headpatWindowAt = now; }
+            else state.headpatSwipes += 1;
+          }
+          state.headpatLastDir = dir;
+          if (state.headpatSwipes >= 3 && now > state.headpatCooldownAt) {
+            state.headpatSwipes = 0;
+            state.headpatCooldownAt = now + 10000;
+            glanceAt(2600);
+            setMood('happy', 10000);
+            showBubble(pick(HEADPAT_LINES), 'happy', '💖', 2800);
+            spawnParticles(['💖', '✨'], 3);
+            if (state.posture === 'floor') startAnim('jump_happy', 1500, PRIO.AUTO, false);
+          }
+        } else if (now - state.hoverStartAt > 1650 && now > state.hoverCooldownAt) {
+          state.hoverCooldownAt = now + 16000;
+          glanceAt(2400);
+          setMood('curious', 7000);
+          showBubble(pick(['Hm? Wanna poke me or chat?', 'Hey! What are you pointing at?']), 'curious', '', 2600);
+        }
+      } else {
+        state.hoverStartAt = 0;
+        state.headpatLastDir = 0;
+      }
+    } else {
+      state.glanceUntil = 0;
+    }
+  } catch {}
+}
+
+// --- Always-On Alexa-Style "Chibi" Wake-Word Listener ---
+let listenCtx = null, listenStream = null, listenProc = null, hearBusy = false;
+
+function encodeWav16k(samples, srcRate) {
+  const targetRate = 16000, ratio = srcRate / targetRate;
+  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  let peak = 0;
+  for (let i = 0; i < samples.length; i += 2) { const a = Math.abs(samples[i] || 0); if (a > peak) peak = a; }
+  const gain = peak > 0.004 && peak < 0.7 ? Math.min(8.0, 0.78 / peak) : 1.0;
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) pcm[i] = Math.round(clamp((samples[Math.floor(i * ratio)] || 0) * gain, -1, 1) * 32767);
+  const buf = new ArrayBuffer(44 + pcm.byteLength), v = new DataView(buf);
+  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  ws(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); ws(8, 'WAVE'); ws(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, targetRate, true); v.setUint32(28, targetRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, 'data'); v.setUint32(40, pcm.byteLength, true);
+  new Uint8Array(buf, 44).set(new Uint8Array(pcm.buffer));
+  const bytes = new Uint8Array(buf); let bin = '';
+  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return btoa(bin);
+}
+
+let micStatus = { phase: 'init', ctxState: 'none', trackLabel: '', lastRms: 0, peakRms: 0, noiseFloor: 0.003, clipsSent: 0, err: null };
+function pushMicDiag() {
+  if (state.paused) return;
+  void fetch(`${API_BASE}/api/companion/mic-diag`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(micStatus)
+  }).catch(() => {});
+}
+
+async function startWakeWordListener() {
+  if (listenStream) { if (!state.paused && listenCtx?.state === 'suspended') void listenCtx.resume().catch(() => {}); return; }
+  if (!navigator.mediaDevices?.getUserMedia) { micStatus.phase = 'no_media_devices'; pushMicDiag(); return; }
+  try {
+    micStatus.phase = 'requesting_mic'; pushMicDiag();
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    listenStream = stream;
+    micStatus.trackLabel = stream.getAudioTracks()[0]?.label || 'default';
+    const ctx = new (window.AudioContext || window.webkitAudioContext)(); listenCtx = ctx;
+    if (!state.paused) await ctx.resume().catch(() => {});
+    micStatus.ctxState = ctx.state; micStatus.phase = 'listening'; pushMicDiag();
+
+    window.addEventListener('pointerdown', () => {
+      if (!state.paused && listenCtx?.state === 'suspended') {
+        void listenCtx.resume().then(() => { micStatus.ctxState = listenCtx.state; pushMicDiag(); }).catch(() => {});
+      }
+    }, { passive: true });
+
+    const src = ctx.createMediaStreamSource(stream);
+    const proc = ctx.createScriptProcessor(2048, 1, 1); listenProc = proc;
+    const muteGain = ctx.createGain(); muteGain.gain.value = 0;
+
+    let noiseFloor = 0.003, speaking = false, silenceStart = 0, speechStart = 0, preRoll = [], chunks = [], lastDiagAt = 0;
+
+    const flushClip = async (allChunks) => {
+      if (state.paused || hearBusy || state.voiceEnabled || state.busySpeaking) return;
+      const total = allChunks.reduce((a, b) => a + b.length, 0);
+      if (total < ctx.sampleRate * 0.28) return;
+      const merged = new Float32Array(total); let off = 0;
+      for (const ch of allChunks) { merged.set(ch, off); off += ch.length; }
+      hearBusy = true; micStatus.clipsSent += 1; pushMicDiag();
+      const followUpActive = performance.now() < state.followUpUntil;
+      if (followUpActive) showBubble('Listening…', 'listen', '👂', 3600);
+      try {
+        const resp = await fetch(`${API_BASE}/api/companion/hear`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive })
+        });
+        const data = await resp.json();
+        if (!data?.empty) applyBackendReply(data, data.transcript);
+      } catch {} finally { hearBusy = false; }
+    };
+
+    proc.onaudioprocess = (e) => {
+      if (state.paused || state.voiceEnabled || hearBusy || state.busySpeaking) return;
+      const copy = new Float32Array(e.inputBuffer.getChannelData(0));
+      let sum = 0; for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
+      const rms = Math.sqrt(sum / copy.length), now = performance.now();
+      micStatus.lastRms = Number(rms.toFixed(5));
+      if (rms > micStatus.peakRms) micStatus.peakRms = Number(rms.toFixed(5));
+      micStatus.ctxState = ctx.state;
+      micStatus.noiseFloor = Number(noiseFloor.toFixed(5));
+      if (now - lastDiagAt > 2500) { lastDiagAt = now; pushMicDiag(); }
+
+      if (!speaking) {
+        if (rms < 0.020) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
+        preRoll.push(copy); if (preRoll.length > 8) preRoll.shift();
+        const startThresh = Math.max(0.014, noiseFloor * 2.8);
+        if (rms > startThresh) { speaking = true; speechStart = now; silenceStart = 0; chunks = [...preRoll]; preRoll = []; }
+      } else {
+        chunks.push(copy);
+        const overMax = now - speechStart > 8000;
+        const stopThresh = Math.max(0.008, noiseFloor * 1.9);
+        if (rms < stopThresh) {
+          if (!silenceStart) silenceStart = now;
+          if (now - silenceStart > 680 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
+        } else {
+          silenceStart = 0;
+          if (overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
+        }
+      }
+    };
+    src.connect(proc); proc.connect(muteGain); muteGain.connect(ctx.destination);
+  } catch (err) {
+    micStatus.phase = 'mic_error'; micStatus.err = String(err?.message || err); pushMicDiag();
+  }
+}
+
+// --- Optional Gemini Live Voice (OFF by default until asked!) ---
+let liveWs = null, audioCtx = null, voiceAnalyser = null, voiceDataBuf = null, nextPlayTime = 0, micStream = null;
+function stopVoice() {
+  state.voiceEnabled = false; state.busySpeaking = false;
+  try { liveWs?.close(); } catch {} liveWs = null;
+  try { micStream?.getTracks?.().forEach((t) => t.stop()); } catch {} micStream = null;
+  void fetch(`${API_BASE}/api/companion/state`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voiceEnabled: false }) }).catch(() => {});
+}
+async function startVoice() {
+  stopVoice(); state.voiceEnabled = true;
+  void fetch(`${API_BASE}/api/companion/state`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voiceEnabled: true }) }).catch(() => {});
+  try {
+    const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/live`);
+    liveWs = ws;
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 24000 });
+      voiceAnalyser = audioCtx.createAnalyser();
+      voiceAnalyser.fftSize = 256;
+      voiceAnalyser.smoothingTimeConstant = 0.55;
+      voiceAnalyser.connect(audioCtx.destination);
+      voiceDataBuf = new Uint8Array(voiceAnalyser.frequencyBinCount);
+    }
+    await audioCtx.resume().catch(() => {});
+    nextPlayTime = audioCtx.currentTime;
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'status' && msg.status === 'connected') showBubble('Voice on! Talking now~ 🎤', 'happy', '🎤', 2800);
+        else if (msg.type === 'error') { showBubble(msg.error || 'Voice hiccuped.', 'sad', '💧', 4000); stopVoice(); }
+        else if (msg.type === 'transcription' && msg.role === 'model' && msg.text) showBubble(msg.text.slice(0, 120), 'neutral', '🎤', 5200);
+        else if (msg.type === 'audio' && msg.audio && audioCtx) {
+          state.busySpeaking = true;
+          const raw = Uint8Array.from(atob(msg.audio), (c) => c.charCodeAt(0));
+          const pcm16 = new Int16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2));
+          const f32 = new Float32Array(pcm16.length); for (let k = 0; k < pcm16.length; k++) f32[k] = pcm16[k] / 32768;
+          const buf = audioCtx.createBuffer(1, f32.length, Number(msg.sampleRate) || 24000); buf.copyToChannel(f32, 0);
+          const s = audioCtx.createBufferSource(); s.buffer = buf; s.connect(voiceAnalyser || audioCtx.destination);
+          const st = Math.max(audioCtx.currentTime + 0.02, nextPlayTime); s.start(st); nextPlayTime = st + buf.duration;
+          s.onended = () => { if (audioCtx && audioCtx.currentTime >= nextPlayTime - 0.05) state.busySpeaking = false; };
+        } else if (msg.type === 'interrupted') { nextPlayTime = audioCtx?.currentTime || 0; state.busySpeaking = false; }
+      } catch {}
+    };
+    ws.onerror = () => stopVoice();
+    ws.onclose = () => { if (liveWs === ws) { liveWs = null; state.voiceEnabled = false; state.busySpeaking = false; } };
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1, sampleRate: 16000 } });
+      micStream = stream;
+      const mc = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
+      const sr = mc.createMediaStreamSource(stream), pr = mc.createScriptProcessor(2048, 1, 1);
+      sr.connect(pr); pr.connect(mc.destination);
+      pr.onaudioprocess = (e) => {
+        if (ws.readyState !== 1 || state.paused) return;
+        const inp = e.inputBuffer.getChannelData(0), out = new Int16Array(inp.length);
+        for (let k = 0; k < inp.length; k++) out[k] = clamp(Math.round(inp[k] * 32767), -32768, 32767);
+        const u8 = new Uint8Array(out.buffer); let bin = ''; for (let k = 0; k < u8.length; k++) bin += String.fromCharCode(u8[k]);
+        ws.send(JSON.stringify({ audio: btoa(bin) }));
+      };
+    } catch {}
+  } catch { stopVoice(); }
+}
+
+// --- Fullscreen / Game Auto-Pause (0% GPU / CPU / Mic!) ---
+let rafId = null, pauseWatchdog = null;
+function setFullscreenPaused(paused) {
+  if (state.paused === paused) return;
+  state.paused = paused;
+  if (paused) {
+    if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+    if (listenCtx?.state === 'running') void listenCtx.suspend().catch(() => {});
+    if (audioCtx?.state === 'running') void audioCtx.suspend().catch(() => {});
+    bubbleEl.classList.add('is-hidden');
+    closeMenu(); closeChat();
+    if (!pauseWatchdog) {
+      pauseWatchdog = setInterval(async () => {
+        try {
+          const t = await invoke('get_companion_telemetry');
+          if (t && !t.paused) setFullscreenPaused(false);
+        } catch {}
+      }, 1200);
+    }
+  } else {
+    if (pauseWatchdog) { clearInterval(pauseWatchdog); pauseWatchdog = null; }
+    if (listenCtx?.state === 'suspended') void listenCtx.resume().catch(() => {});
+    if (audioCtx?.state === 'suspended') void audioCtx.resume().catch(() => {});
+    lastFrameMs = performance.now();
+    reportHitRects(true);
+    if (rafId === null) rafId = requestAnimationFrame(animate);
+  }
+}
+
+// --- Minimal Right-Click Menu ---
+function closeMenu() { state.menuOpen = false; menuEl.classList.add('is-hidden'); reportHitRects(true); }
+function openMenu(clientX, clientY) {
+  closeChat(); menuEl.innerHTML = '';
+  const sizeRow = document.createElement('div'); sizeRow.className = 'kc-menu-row';
+  const lbl = document.createElement('span'); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`;
+  const minus = document.createElement('button'); minus.type = 'button'; minus.textContent = '−';
+  minus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale - 0.12); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`; });
+  const plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+';
+  plus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale + 0.12); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`; });
+  sizeRow.append(lbl, minus, plus);
+
+  for (const item of [
+    ['💬 Chat', () => openChat()],
+    'size',
+    [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => (state.voiceEnabled ? stopVoice() : startVoice())],
+    'hr',
+    ['⚙️ Settings', () => invoke('open_settings')],
+    ['❌ Quit', () => invoke('quit_app')]
+  ]) {
+    if (item === 'hr') { menuEl.appendChild(document.createElement('hr')); continue; }
+    if (item === 'size') { menuEl.appendChild(sizeRow); continue; }
+    const [label, fn] = item;
+    const btn = document.createElement('button'); btn.type = 'button'; btn.textContent = label;
+    btn.addEventListener('click', (e) => { e.stopPropagation(); closeMenu(); fn(); });
+    menuEl.appendChild(btn);
+  }
+  menuEl.classList.remove('is-hidden'); state.menuOpen = true;
+  const mw = 166, mh = Math.min(240, menuEl.scrollHeight || 180);
+  menuEl.style.left = `${clamp(clientX, 8, WIN_W - mw - 8)}px`;
+  menuEl.style.top = `${clamp(clientY, 8, WIN_H - mh - 8)}px`;
+  reportHitRects(true);
+}
+
+function openChat() { closeMenu(); state.chatOpen = true; chatForm.classList.remove('is-hidden'); void invoke('set_focusable', { focusable: true }); setTimeout(() => chatInput.focus(), 40); reportHitRects(true); }
+function closeChat() { if (!state.chatOpen) return; state.chatOpen = false; chatForm.classList.add('is-hidden'); void invoke('set_focusable', { focusable: false }); reportHitRects(true); }
+chatInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeChat(); });
+chatForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = chatInput.value.trim(); if (!text) return;
+  chatInput.value = ''; closeChat();
+  startAnim('typing', 9000, PRIO.USER, false); showBubble('Typing… ⌨️', 'work', '⌨️', 9000);
+  try {
+    const resp = await fetch(`${API_BASE}/api/companion/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, history: state.history.slice(-8), movieMode: state.movieMode })
+    });
+    applyBackendReply(await resp.json(), text);
+  } catch {
+    if (state.anim === 'typing') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+    showBubble('Lost connection for a sec.', 'sad', '💧', 3500);
+  }
+});
+
+// --- Mouse Interaction ---
+let dragState = null;
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); setScale(state.scale + (e.deltaY < 0 ? 0.08 : -0.08)); }, { passive: false });
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  closeMenu(); if (state.chatOpen) closeChat();
+  try { canvas.setPointerCapture(e.pointerId); } catch {}
+  void invoke('set_dragging', { dragging: true });
+  dragState = { id: e.pointerId, startSX: e.screenX, startSY: e.screenY, startWinX: state.winX, startWinY: state.winY, lastSX: e.screenX, localY: e.clientY, moved: false };
+});
+window.addEventListener('pointermove', (e) => {
+  if (!dragState || e.pointerId !== dragState.id) return;
+  const dx = e.screenX - dragState.startSX, dy = e.screenY - dragState.startSY;
+  if (!dragState.moved && Math.hypot(dx, dy) > 5) {
+    dragState.moved = true; state.isDragging = true;
+    state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null; state.queuedAction = null;
+    clearAnchor(); state.posture = 'floor';
+    startAnim('drag', 0, PRIO.HARD, true);
+    canvas.classList.add('is-dragging');
+  }
+  if (dragState.moved) {
+    state.dragVelX = clamp((e.screenX - dragState.lastSX) * 0.14, -1.6, 1.6);
+    dragState.lastSX = e.screenX;
+    state.iconTask = null; state.cornerMove = null;
+    state.winX = clampWinX(dragState.startWinX + dx);
+    state.winY = clampWinY(dragState.startWinY + dy);
+    pushWindowPos(false);
+  }
+});
+function finishPointer(e) {
+  if (!dragState || e.pointerId !== dragState.id) return;
+  const ds = dragState; dragState = null;
+  try { canvas.releasePointerCapture(e.pointerId); } catch {}
+  canvas.classList.remove('is-dragging');
+  void invoke('set_dragging', { dragging: false });
+  if (ds.moved) {
+    state.isDragging = false; pushWindowPos(true);
+    const cx = state.winX + WIN_W / 2, hipsY = state.winY + sitEdgeHipsScreenY();
+    const hitWin = state.windows.find((w) => !w.minimized && !w.maximized && w.w >= 180 && Math.abs(hipsY - w.y) <= 55 && cx >= w.x + 28 && cx <= w.x + w.w - 28);
+    if (hitWin && hitWin.y - sitEdgeHipsScreenY() < floorWinY() - 25) {
+      state.winY = clamp(hitWin.y - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY()); pushWindowPos(true);
+      state.anchorHwnd = hitWin.hwnd; state.anchorWinX = hitWin.x; state.anchorWinY = hitWin.y; state.anchorMissed = 0;
+      state.posture = 'perch';
+      startAnim('sit_edge', 0, PRIO.REST, true);
+      showBubble('Comfy tab! Don’t close it~', 'cozy', '', 3000);
+    } else if (state.winY < floorWinY() - 8) {
+      state.fallMode = 'drop'; state.vy = 20; state.vx = 0;
+      startAnim('fall', 0, PRIO.TRANS, true);
+    } else {
+      state.winY = floorWinY(); pushWindowPos(true); state.posture = 'floor';
+      startAnim('idle', 0, PRIO.REST, true);
+    }
+  } else {
+    const headCutoff = FEET_SCREEN_Y - 102 * state.scale;
+    if (ds.localY < headCutoff) {
+      setMood('happy', 10000); showBubble(pick(HEADPAT_LINES), 'happy', '💖', 2600); spawnParticles(['💖'], 2);
+      if (state.posture === 'floor') startAnim('jump_happy', 1500, PRIO.USER, false);
+    } else {
+      setMood('pouty', 10000); showBubble(pick(POKE_LINES), 'pouty', '😒', 2200);
+      if (state.posture === 'floor') startAnim('pout', 1800, PRIO.USER, false);
+    }
+  }
+  reportHitRects(true);
+}
+window.addEventListener('pointerup', finishPointer);
+window.addEventListener('pointercancel', finishPointer);
+canvas.addEventListener('dblclick', (e) => { e.preventDefault(); openChat(); });
+canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); openMenu(e.clientX, e.clientY); });
+document.addEventListener('pointerdown', (e) => { if (state.menuOpen && !menuEl.contains(e.target)) closeMenu(); });
+
+// --- Autonomous Mood & Life Engine (STRICTLY respects active animations & edges!) ---
+const IDLE_MOODS = ['neutral', 'curious', 'bored', 'sleepy', 'pouty', 'focused', 'playful'];
+function pickAutonomousActivity(now) {
+  // NEVER interfere if any non-resting animation, transition, drag, chat, menu, or typing is active!
+  if (state.paused || state.isDragging || state.chatOpen || state.menuOpen || state.animPriority > PRIO.REST) {
+    state.idleNextAt = now + 8000;
+    return;
+  }
+  if (now >= state.moodUntil && !state.movieMode) {
+    setMood(pick(IDLE_MOODS), 24000 + Math.random() * 18000);
+  }
+  if (state.movieMode && state.autoMovieChair) {
+    if (state.posture !== 'chair') sitChair(false, true, 0, PRIO.AUTO);
+    state.idleNextAt = now + 26000;
+    return;
+  }
+
+  // While perched on a window tab: stay cleanly seated — read, idle, or smoothly CLIMB DOWN (never walk/teleport!)
+  if (state.posture === 'perch') {
+    const r = Math.random();
+    if (r < 0.42) readBook(false, PRIO.AUTO);
+    else if (r < 0.62) { if (state.mood === 'bored') showBubble(pick(BORED_LINES), 'bored', '🥱', 3200); }
+    else { startClimbDown(null, false); }
+    state.idleNextAt = now + 18000 + Math.random() * 10000;
+    return;
+  }
+
+  // On chair (non-movie): read a book or get up gently
+  if (state.posture === 'chair') {
+    const r = Math.random();
+    if (r < 0.45) readBook(false, PRIO.AUTO);
+    else standUp(true, PRIO.AUTO);
+    state.idleNextAt = now + 16000 + Math.random() * 8000;
+    return;
+  }
+
+  // On floor: cross cleanly end-to-end or stay along edges — NEVER stop in the middle unless user explicitly asked!
+  if (state.stayInCenter) {
+    state.idleNextAt = now + 20000;
+    return;
+  }
+  const r = Math.random();
+  if (state.autoClimb && r < 0.30 && climbRandomTab()) {
+    state.idleNextAt = now + 24000 + Math.random() * 10000;
+    return;
+  }
+  if (r < 0.48) {
+    readBook(false, PRIO.AUTO);
+    state.idleNextAt = now + 20000;
+    return;
+  }
+  if (r < 0.72) {
+    // 45% of walks stroll all the way end-to-end across the taskbar without stopping in the center!
+    if (Math.random() < 0.45) {
+      const onLeft = (state.winX + WIN_W / 2) < (state.screen.x + state.screen.w / 2);
+      state.targetX = pickEdgeX(onLeft ? 'right' : 'left');
+    } else {
+      state.targetX = pickEdgeX();
+    }
+    state.winY = floorWinY();
+    startAnim('walk', 0, PRIO.AUTO, true);
+    if (state.mood === 'bored' && Math.random() < 0.45) showBubble(pick(BORED_LINES), 'bored', '🥱', 3200);
+    else if (state.mood === 'sleepy' && Math.random() < 0.45) showBubble(pick(SLEEPY_LINES), 'sleepy', '💤', 3200);
+    else if (state.mood === 'pouty' && Math.random() < 0.45) showBubble(pick(POUTY_LINES), 'pouty', '😒', 3200);
+    state.idleNextAt = now + 18000 + Math.random() * 8000;
+    return;
+  }
+  // Play with desktop icons ONLY when literally on the desktop (not inside apps or covering windows!)
+  if (state.iconPlay && state.onDesktop && state.posture === 'floor' && !state.movieMode && now - state.lastIconPlayAt > 180000 && Math.random() < 0.25) {
+    state.lastIconPlayAt = now;
+    void playIconsNow(1);
+    state.idleNextAt = now + 18000;
+    return;
+  }
+  if (r < 0.85) {
+    sitChair(false, false, 15000, PRIO.AUTO);
+    state.idleNextAt = now + 20000;
+    return;
+  }
+  startAnim(state.mood === 'playful' ? pick(['play_around', 'spin', 'jump_happy']) : state.mood === 'pouty' ? 'pout' : 'wave', 2600, PRIO.AUTO, true);
+  state.idleNextAt = now + 15000;
+}
+
+// --- 20-Bone Smooth Animation + Cursor Head Tracking ---
+function setBone(name, rx, ry, rz, lambda, dt) {
+  const b = bonesByName[name]; if (!b) return;
+  const ov = toyOverrides[name];
+  if (ov) { rx = ov[0]; ry = ov[1]; rz = ov[2]; }
+  b.rotation.x = damp(b.rotation.x, rx, lambda, dt);
+  b.rotation.y = damp(b.rotation.y, ry, lambda, dt);
+  b.rotation.z = damp(b.rotation.z, rz, lambda, dt);
+}
+
+let tClock = 0, lastFrameMs = performance.now();
+function animate(nowMs) {
+  if (state.paused) { rafId = null; return; }
+  rafId = requestAnimationFrame(animate);
+  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  lastFrameMs = nowMs; tClock += dt;
+
+  if (nowMs - state.lastWinPollAt > 300) { state.lastWinPollAt = nowMs; void pollWindows(); }
+  if (nowMs - state.lastTelemAt > 70) { state.lastTelemAt = nowMs; void pollTelemetry(); }
+  if (nowMs - state.lastStateSyncAt > 4500) { state.lastStateSyncAt = nowMs; void syncSettings(); }
+  if (nowMs - state.lastBodyReportAt > 1500) {
+    state.lastBodyReportAt = nowMs;
+    const cxNorm = (state.winX + WIN_W / 2 - state.screen.x) / Math.max(1, state.screen.w);
+    const screenSide = cxNorm < 0.30 ? 'left edge' : cxNorm > 0.70 ? 'right edge' : 'middle';
+    void fetch(`${API_BASE}/api/companion/debug`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ posture: state.posture, anim: state.anim, mood: state.mood, scale: Number(state.scale.toFixed(2)), screenSide, winX: Math.round(state.winX), winY: Math.round(state.winY) })
+    }).catch(() => {});
+  }
+
+  // End timed animations cleanly back to exact posture resting pose (ZERO abrupt jumping!)
+  if (state.animUntil > 0 && nowMs >= state.animUntil && state.animPriority < PRIO.TRANS) {
+    state.animUntil = 0;
+    startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+  }
+  if (nowMs >= state.idleNextAt) pickAutonomousActivity(nowMs);
+
+  const fY = floorWinY();
+
+  // --- Spatial State 0A: Corner Move (walks or climbs smoothly right into any of the 4 desktop corners!) ---
+  if (state.cornerMove && !state.isDragging) {
+    const cm = state.cornerMove;
+    const dx = cm.targetX - state.winX;
+    const dy = cm.targetY - state.winY;
+    const dist = Math.hypot(dx, dy);
+    const speed = cm.topCorner ? 210 : 155;
+    if (dist <= speed * dt + 2) {
+      state.winX = cm.targetX; state.winY = cm.targetY;
+      state.cornerMove = null;
+      state.facingYaw = 0;
+      state.posture = cm.topCorner ? 'perch' : 'floor';
+      pushWindowPos(true);
+      startAnim(cm.topCorner ? 'sit_edge' : 'idle', 0, PRIO.REST, true);
+      showBubble(cm.topCorner ? 'Comfy up in the corner~' : 'Right in the corner!', 'cozy', '✨', 2200);
+    } else {
+      state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
+      state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+      state.facingYaw = Math.abs(dx) > 6 ? Math.sign(dx) * (cm.topCorner ? 0.55 : Math.PI * 0.44) : 0;
+      pushWindowPos(false);
+    }
+  }
+  // --- Spatial State 0B: 2D Icon Visit & Carry (physically walks to EACH icon, reaches, carries, commits!) ---
+  else if (state.iconTask && !state.isDragging) {
+    const tk = state.iconTask;
+    const mv = tk.queue[tk.idx];
+    if (tk.phase === 'approach') {
+      const dx = tk.targetX - state.winX, dy = tk.targetY - state.winY;
+      const dist = Math.hypot(dx, dy);
+      const speed = 235;
+      if (dist <= speed * dt + 2) {
+        state.winX = tk.targetX; state.winY = tk.targetY;
+        tk.phase = 'reach'; tk.timer = 0;
+        state.pushIconStartAt = nowMs;
+        state.facingYaw = tk.faceDir * -0.45;
+        startAnim('push_icon', 0, PRIO.TRANS, true);
+        pushWindowPos(true);
+      } else {
+        state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
+        state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+        state.facingYaw = Math.abs(dx) > 4 ? Math.sign(dx) * 0.65 : 0;
+        pushWindowPos(false);
+      }
+    } else if (tk.phase === 'reach') {
+      tk.timer += dt;
+      state.facingYaw = tk.faceDir * -0.52;
+      if (tk.timer >= 0.36) {
+        const destPt = iconToWinPos(mv.x, mv.y, tk.workArea);
+        tk.targetX = destPt.x; tk.targetY = destPt.y;
+        tk.phase = 'carry'; tk.committed = false; tk.timer = 0;
+        pushWindowPos(true);
+      }
+    } else if (tk.phase === 'carry') {
+      const dx = tk.targetX - state.winX, dy = tk.targetY - state.winY;
+      const dist = Math.hypot(dx, dy);
+      const speed = 190;
+      if (dist <= speed * dt + 2) {
+        state.winX = tk.targetX; state.winY = tk.targetY;
+        pushWindowPos(true);
+        if (!tk.committed) {
+          tk.committed = true;
+          if (state.onDesktop) {
+            spawnParticles(['✨', '🎲'], 2);
+            void fetch(`${API_BASE}/api/companion/icons/commit`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ moves: [{ index: mv.index, x: mv.x, y: mv.y }] })
+            }).catch(() => {});
+          }
+        }
+        tk.idx += 1;
+        if (tk.idx < tk.queue.length) {
+          const nextMv = tk.queue[tk.idx];
+          const nextPt = iconToWinPos(nextMv.fromX ?? nextMv.x, nextMv.fromY ?? nextMv.y, tk.workArea);
+          tk.targetX = nextPt.x; tk.targetY = nextPt.y; tk.faceDir = nextPt.faceDir;
+          tk.phase = 'approach';
+          startAnim('walk', 0, PRIO.TRANS, true);
+        } else {
+          tk.phase = 'return'; tk.targetX = tk.returnX; tk.targetY = tk.returnY;
+          startAnim('walk', 0, PRIO.TRANS, true);
+        }
+      } else {
+        state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
+        state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+        state.facingYaw = Math.abs(dx) > 4 ? Math.sign(dx) * 0.55 : tk.faceDir * -0.4;
+        pushWindowPos(false);
+      }
+    } else if (tk.phase === 'return') {
+      const dx = tk.targetX - state.winX, dy = tk.targetY - state.winY;
+      const dist = Math.hypot(dx, dy);
+      const speed = 215;
+      if (dist <= speed * dt + 2) {
+        state.winX = tk.targetX; state.winY = tk.targetY;
+        state.iconTask = null; state.facingYaw = 0; state.posture = 'floor';
+        pushWindowPos(true);
+        startAnim('idle', 0, PRIO.REST, true);
+      } else {
+        state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
+        state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+        state.facingYaw = Math.abs(dx) > 4 ? Math.sign(dx) * Math.PI * 0.44 : 0;
+        pushWindowPos(false);
+      }
+    }
+  }
+  // --- Spatial State 1: Smooth Climb Down (prep crouch -> parabolic hop -> soft landing!) ---
+  else if (state.anim === 'climb_down' && state.hopDown) {
+    const hd = state.hopDown;
+    hd.timer += dt;
+    if (hd.phase === 'prep') {
+      state.facingYaw = 0;
+      if (hd.timer >= 0.36) {
+        hd.phase = 'hop'; hd.timer = 0;
+        const distY = Math.max(40, fY - state.winY);
+        const estAirTime = Math.sqrt(2 * (distY + 35) / 1280);
+        state.vy = -210; // Cute little upward push-off arc!
+        state.vx = clamp((hd.destX - state.winX) / Math.max(0.42, estAirTime), -260, 260);
+      }
+    } else if (hd.phase === 'hop') {
+      state.vy = Math.min(880, state.vy + 1280 * dt);
+      state.winX = clampWinX(state.winX + state.vx * dt);
+      state.winY += state.vy * dt;
+      state.facingYaw = Math.abs(state.vx) > 25 ? Math.sign(state.vx) * 0.35 : 0;
+      if (state.winY >= fY) {
+        state.winY = fY; state.vy = 0; state.vx = 0;
+        hd.phase = 'land'; hd.timer = 0;
+        state.facingYaw = 0;
+        pushWindowPos(true);
+        spawnParticles(['✨'], 2);
+      } else {
+        pushWindowPos(false);
+      }
+    } else if (hd.phase === 'land') {
+      if (hd.timer >= 0.36) {
+        state.hopDown = null;
+        state.posture = 'floor';
+        startAnim('idle', 0, PRIO.REST, true);
+        if (state.queuedAction) {
+          const fn = state.queuedAction;
+          state.queuedAction = null;
+          fn();
+        }
+      }
+    }
+  }
+  // --- Spatial State 2: Forced Fall (tab closed/moved away OR dropped from mouse drag) ---
+  else if (state.anim === 'fall') {
+    state.vy = Math.min(1200, state.vy + 1850 * dt);
+    const prevY = state.winY + sitEdgeHipsScreenY();
+    state.winY += state.vy * dt;
+    const newY = state.winY + sitEdgeHipsScreenY();
+    if (state.winY >= fY) {
+      state.winY = fY; state.vy = 0; pushWindowPos(true);
+      const wasAngry = state.fallMode === 'angry' || nowMs < state.angryUntil;
+      state.fallMode = 'none';
+      if (wasAngry) { startAnim('angry_fall', 3000, PRIO.USER, true); spawnParticles(['💢', '❗'], 3); }
+      else startAnim('idle', 0, PRIO.REST, true);
+    } else if (state.fallMode === 'drop') {
+      const below = findLandingWindowBelow(prevY, state.winX + WIN_W / 2);
+      if (below && newY >= below.y && below.y - sitEdgeHipsScreenY() < fY - 25) {
+        state.winY = below.y - sitEdgeHipsScreenY(); state.vy = 0; state.fallMode = 'none';
+        state.anchorHwnd = below.hwnd; state.anchorWinX = below.x; state.anchorWinY = below.y; state.anchorMissed = 0;
+        state.posture = 'perch';
+        pushWindowPos(true);
+        startAnim('sit_edge', 0, PRIO.REST, true);
+      } else pushWindowPos(false);
+    } else pushWindowPos(false);
+  }
+  // --- Spatial State 3: Walk -> Climb Up Windowed Tab ---
+  else if (state.climbTarget && !state.isDragging) {
+    const ct = state.climbTarget;
+    if (ct.phase === 'walk_to_x') {
+      const dx = ct.targetX - state.winX, step = 122 * dt;
+      if (Math.abs(dx) <= step + 1) {
+        state.winX = ct.targetX; ct.phase = 'ascending';
+        startAnim('climb_up', 0, PRIO.TRANS, true);
+        pushWindowPos(true);
+      } else {
+        state.winX = clampWinX(state.winX + Math.sign(dx) * step);
+        state.facingYaw = Math.sign(dx) * Math.PI * 0.44;
+        pushWindowPos(false);
+      }
+    } else if (ct.phase === 'ascending') {
+      const dy = ct.targetY - state.winY, step = 152 * dt;
+      state.facingYaw = Math.PI * 0.88; // Face INTO the window while climbing up!
+      if (Math.abs(dy) <= step + 1) {
+        state.winY = ct.targetY;
+        state.anchorHwnd = ct.hwnd; state.anchorWinX = ct.winX; state.anchorWinY = ct.winY;
+        state.anchorMissed = 0; state.climbTarget = null; state.facingYaw = 0;
+        state.posture = 'perch';
+        pushWindowPos(true);
+        startAnim('sit_edge', 0, PRIO.REST, true);
+        if (state.queuedAction) {
+          const fn = state.queuedAction;
+          state.queuedAction = null;
+          fn();
+        } else {
+          showBubble('Made it up~', 'neutral', '✨', 2200);
+        }
+      } else {
+        state.winY += Math.sign(dy) * step;
+        pushWindowPos(false);
+      }
+    }
+  }
+  // --- Spatial State 4: Ground Walk (handles edge-to-edge cross, user center stop, & icon push arrival!) ---
+  else if (state.anim === 'walk' && state.targetX !== null && state.posture === 'floor' && !state.isDragging) {
+    const dx = state.targetX - state.winX, step = 126 * dt;
+    if (Math.abs(dx) <= step + 1) {
+      state.winX = state.targetX; state.targetX = null; state.facingYaw = 0; pushWindowPos(true);
+      if (state.pendingIconMoves && state.iconWalkTargetX !== null) {
+        state.iconWalkTargetX = null;
+        state.pushIconStartAt = nowMs;
+        state.pushIconCommitted = false;
+        startAnim('push_icon', 1100, PRIO.USER, true);
+      } else {
+        startAnim('idle', 0, PRIO.REST, true);
+      }
+    } else {
+      state.winX = clampWinX(state.winX + Math.sign(dx) * step);
+      state.facingYaw = Math.sign(dx) * Math.PI * 0.44;
+      pushWindowPos(false);
+    }
+  } else if (state.posture !== 'chair') {
+    state.facingYaw = 0;
+  }
+
+  // Trigger real icon move right at the exact frame Chibi's hand punches forward (ONLY if still on desktop!)
+  if (state.anim === 'push_icon' && state.pendingIconMoves && !state.pushIconCommitted && (nowMs - state.pushIconStartAt) >= 340) {
+    state.pushIconCommitted = true;
+    const moves = state.pendingIconMoves;
+    state.pendingIconMoves = null;
+    if (state.onDesktop) {
+      spawnParticles(['✨', '🎲'], 3);
+      void fetch(`${API_BASE}/api/companion/icons/commit`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ moves })
+      }).catch(() => {});
+    }
+  }
+
+  // --- Props spring animation ---
+  const updateProp = (mesh, cur, wanted, rate = 11) => {
+    const next = damp(cur, wanted ? 1 : 0, rate, dt);
+    if (next < 0.01 && !wanted) { mesh.visible = false; mesh.scale.setScalar(0.001); }
+    else { mesh.visible = true; mesh.scale.setScalar(Math.max(0.001, next * (wanted ? 1 + Math.sin(clamp(next, 0, 1) * Math.PI) * 0.05 : 1))); }
+    return next;
+  };
+  state.chairScale = updateProp(chair3D, state.chairScale, state.chairWanted, 10);
+  if (chair3D.userData.ledMat) {
+    chair3D.userData.ledMat.color.setHex(state.movieMode ? 0xff9f5a : 0x4ad6ff);
+    chair3D.userData.ledMat.emissive.setHex(state.movieMode ? 0xff6e7f : 0x35bfff);
+  }
+  const sp = state.posture === 'chair' && state.movieMode && state.chairScale > 0.65;
+  popcorn3D.visible = sp; if (sp) popcorn3D.scale.setScalar(1);
+
+  state.bookScale = updateProp(book3D, state.bookScale, state.bookWanted, 11);
+  if (book3D.visible) {
+    // Local to chibiRoot! Moves seamlessly with floor, chair, tab perch, and torso turn.
+    book3D.position.set(0, 0.345 + Math.sin(tClock * 2.0) * 0.005, 0.255);
+    book3D.rotation.set(0.50, Math.PI, 0);
+    // Flip page strictly inside [-0.42 .. -(Math.PI - 0.42)] on the OPEN side (+Z toward Chibi)!
+    const openMin = -0.44;
+    const openMax = -(Math.PI - 0.44);
+    const cyc = (tClock * 0.38) % 1;
+    const flipTarget = cyc < 0.38
+      ? THREE.MathUtils.lerp(openMin, openMax, Math.sin((cyc / 0.38) * (Math.PI / 2)))
+      : openMax;
+    book3D.userData.flipPivot.rotation.y = damp(book3D.userData.flipPivot.rotation.y, flipTarget, 10, dt);
+  }
+  state.kbScale = updateProp(keyboard3D, state.kbScale, state.kbWanted, 13);
+  if (keyboard3D.visible) {
+    keyboard3D.position.set(0, 0.28 + Math.sin(tClock * 3) * 0.003, 0.30);
+    keyboard3D.rotation.set(0.28, 0, 0);
+    const keys = keyboard3D.userData.keys;
+    const isPressEnter = state.anim === 'press_enter';
+    for (let i = 0; i < keys.length; i++) {
+      const pressed = !isPressEnter && Math.sin(tClock * 17 + i * 1.7) > 0.82;
+      keys[i].position.y = damp(keys[i].position.y, pressed ? 0.008 : 0.014, 24, dt);
+      keys[i].material.emissiveIntensity = pressed ? 1.9 : 0.48;
+    }
+    const ek = keyboard3D.userData.enterKey;
+    const em = keyboard3D.userData.enterMat;
+    if (ek && em) {
+      const el = performance.now() - state.pressEnterStartAt;
+      const slam = isPressEnter && el >= 360 && el <= 760;
+      ek.position.y = damp(ek.position.y, slam ? 0.005 : 0.019, 30, dt);
+      em.emissiveIntensity = slam ? 3.2 : (isPressEnter ? 1.6 : 0.65);
+      if (slam && !state.pressEnterSparked) {
+        state.pressEnterSparked = true;
+        spawnParticles(['✨', '⚡'], 3);
+      }
+    }
+  }
+  state.portalScale = updateProp(portal3D, state.portalScale, state.portalWanted, 12);
+  if (portal3D.visible) {
+    portal3D.position.set(0.30, 0.47 + Math.sin(tClock * 3.5) * 0.014, 0.14);
+    portal3D.userData.outer.rotation.z = tClock * 2.4;
+    portal3D.userData.inner.rotation.x = tClock * 1.8; portal3D.userData.inner.rotation.y = tClock * 2.2;
+    portal3D.userData.cube.rotation.x = tClock * 1.5; portal3D.userData.cube.rotation.y = tClock * 2.1;
+  }
+
+  const onFloor = !state.isDragging && state.anim !== 'fall' && state.anim !== 'climb_up' && !(state.anim === 'climb_down' && state.hopDown?.phase === 'hop') && state.posture !== 'perch';
+  shadowDisc.material.opacity = damp(shadowDisc.material.opacity, onFloor ? (state.posture === 'chair' ? 0.95 : 0.72) : 0, 9, dt);
+
+  // --- Full 20-Bone Poses (Explicitly Posture-Aware — Zero Seated/Walking Interference!) ---
+  const breath = Math.sin(tClock * (state.mood === 'sleepy' ? 1.4 : 2.3));
+  state.dragVelX = damp(state.dragVelX, 0, 8, dt);
+
+  let rootY = 0, rootZ = 0, rootYaw = MODEL_YAW_OFFSET + state.facingYaw, rootTiltZ = 0;
+  let hipsX = 0, hipsY = 0, hipsZ = 0, spineX = 0, chestX = 0, neckX = 0, neckZ = 0, headX = 0, headY = 0, headZ = 0;
+  let laX = 0, laY = 0, laZ = -0.14, lfaX = -0.20, lfaZ = 0, lhX = 0, lhZ = 0;
+  let raX = 0, raY = 0, raZ = 0.14, rfaX = -0.20, rfaZ = 0, rhX = 0, rhZ = 0;
+  let lulX = 0, rulX = 0, lllX = 0, rllX = 0, lfX = 0, rfX = 0;
+  let lpX = breath * 0.03, lpZ = -0.04 + Math.sin(tClock * 1.5) * 0.025;
+  let rpX = breath * 0.03, rpZ = 0.04 - Math.sin(tClock * 1.5) * 0.025;
+
+  // Apply exact base leg/hip posture FIRST so secondary actions (read_book, typing, type_with_user, wave) stay locked cleanly!
+  const applyPostureBase = () => {
+    if (state.posture === 'chair') {
+      rootYaw = MODEL_YAW_OFFSET + 0.30; rootY = 0.148; rootZ = 0.088;
+      lulX = -1.46; rulX = -1.46;
+      lllX = 1.44 + Math.sin(tClock * 2.1) * 0.08; rllX = 1.44 - Math.sin(tClock * 2.1) * 0.08;
+    } else if (state.posture === 'perch') {
+      rootYaw = MODEL_YAW_OFFSET; rootY = -0.055; rootZ = 0.045;
+      lulX = -1.38; rulX = -1.38;
+      lllX = 1.38 + Math.sin(tClock * 3.0) * 0.14; rllX = 1.38 - Math.sin(tClock * 3.0) * 0.14;
+    }
+  };
+
+  let allowCursorTrack = false;
+
+  switch (state.anim) {
+    case 'walk': {
+      const spd = (state.mood === 'bored' || state.mood === 'sleepy') ? 6.5 : 9.8;
+      const s = Math.sin(tClock * spd);
+      rootY = Math.abs(s) * 0.032; spineX = 0.08; hipsY = s * 0.09;
+      headX = state.mood === 'bored' ? 0.14 : -0.04;
+      lulX = -s * 0.44; rulX = s * 0.44;
+      lllX = Math.max(0, s * 0.56); rllX = Math.max(0, -s * 0.56);
+      lfX = -lulX * 0.35; rfX = -rulX * 0.35;
+      laX = s * 0.58; raX = -s * 0.58; laZ = -0.14; raZ = 0.14;
+      lfaX = -0.35 - Math.max(0, -s * 0.35); rfaX = -0.35 - Math.max(0, s * 0.35);
+      lpX = 0.18 + Math.abs(s) * 0.08; rpX = 0.18 + Math.abs(s) * 0.08;
+      break;
+    }
+    case 'climb_up': {
+      const s = Math.sin(tClock * 11.0);
+      rootY = Math.abs(s) * 0.03; spineX = 0.10; headX = -0.32;
+      laX = -2.15 + s * 0.58; raX = -2.15 - s * 0.58; laZ = -0.22; raZ = 0.22;
+      lfaX = -0.55 - s * 0.40; rfaX = -0.55 + s * 0.40; lhX = 0.35; rhX = 0.35;
+      lulX = -0.78 - s * 0.48; rulX = -0.78 + s * 0.48;
+      lllX = 0.98 + s * 0.36; rllX = 0.98 - s * 0.36; lfX = -0.25; rfX = -0.25;
+      lpX = 0.22 + Math.sin(tClock * 11) * 0.10; rpX = 0.22 - Math.sin(tClock * 11) * 0.10;
+      break;
+    }
+    case 'climb_down': {
+      const ph = state.hopDown?.phase || 'prep';
+      if (ph === 'prep') {
+        rootY = -0.09; rootZ = 0.05; spineX = 0.24; headX = 0.44;
+        lulX = -1.48; rulX = -1.48; lllX = 1.25; rllX = 1.25;
+        laX = -0.35; raX = -0.35; laZ = -0.45; raZ = 0.45;
+      } else if (ph === 'hop') {
+        const fl = Math.sin(tClock * 15);
+        rootTiltZ = Math.sin(tClock * 8) * 0.08; spineX = 0.12; headX = 0.26;
+        laZ = -1.05 - fl * 0.12; raZ = 1.05 + fl * 0.12; laX = -0.38; raX = -0.38;
+        lfaX = -0.35; rfaX = -0.35;
+        lulX = -0.45 + fl * 0.20; rulX = -0.45 - fl * 0.20; lllX = 0.65; rllX = 0.65;
+        lpX = 0.48; rpX = 0.48; lpZ = -0.22; rpZ = 0.22;
+      } else {
+        // Soft landing squash crouch -> spring back up!
+        const p = clamp((state.hopDown?.timer || 0) / 0.36, 0, 1);
+        const sq = Math.sin(p * Math.PI);
+        rootY = -sq * 0.11; spineX = sq * 0.28; headX = -sq * 0.14;
+        lulX = -sq * 0.85; rulX = -sq * 0.85; lllX = sq * 1.15; rllX = sq * 1.15;
+        laX = -sq * 0.55; raX = -sq * 0.55; laZ = -0.28 - sq * 0.22; raZ = 0.28 + sq * 0.22;
+      }
+      break;
+    }
+    case 'sit_chair': {
+      applyPostureBase();
+      spineX = -0.07 + breath * 0.015;
+      headX = state.mood === 'sleepy' ? 0.22 : 0.03;
+      headY = Math.sin(tClock * 0.8) * 0.10;
+      laX = -0.45; raX = -0.45; laZ = -0.34; raZ = 0.34;
+      lfaX = -0.72; rfaX = -0.72;
+      allowCursorTrack = true;
+      break;
+    }
+    case 'sit_edge': {
+      applyPostureBase();
+      spineX = 0.04 + breath * 0.016;
+      headY = Math.sin(tClock * 0.85) * 0.12;
+      headX = state.mood === 'bored' ? 0.14 : 0.03;
+      laX = -0.22; raX = -0.22; laZ = -0.36; raZ = 0.36;
+      lfaX = -0.35; rfaX = -0.35;
+      allowCursorTrack = true;
+      break;
+    }
+    case 'read_book': {
+      applyPostureBase();
+      spineX = 0.06 + breath * 0.012; neckX = 0.12;
+      headX = 0.20 + Math.sin(tClock * 1.4) * 0.03; headY = Math.sin(tClock * 0.9) * 0.06;
+      // Arms hug the outer sides of the open hardcover cleanly with ZERO clipping!
+      laX = -0.82; raX = -0.82; laZ = -0.28; raZ = 0.28;
+      lfaX = -0.86; rfaX = -0.86; lfaZ = 0.30; rfaZ = -0.30;
+      lhZ = 0.14; rhZ = -0.14;
+      break;
+    }
+    case 'press_enter': {
+      applyPostureBase();
+      const el = performance.now() - state.pressEnterStartAt;
+      // Viewer's right hand (+X, directly above the glowing green Enter keycap at +0.165!)
+      if (el < 320) {
+        spineX = -0.06; headX = 0.18; headY = -0.16;
+        laX = -1.72; laZ = -0.34; lfaX = -0.62; lfaZ = 0.12; lhX = 0.25;
+        raX = -0.42; raZ = 0.24; rfaX = -0.45;
+      } else if (el < 760) {
+        spineX = 0.20; headX = 0.26; headY = -0.18;
+        if (state.posture === 'floor') rootY = -0.035;
+        laX = -0.92; laZ = -0.26; lfaX = -0.58; lfaZ = 0.06; lhX = 0.35;
+        raX = -0.45; raZ = 0.28; rfaX = -0.48;
+      } else {
+        spineX = 0.02; headX = 0.04;
+        if (state.posture === 'floor') rootY = 0.05;
+        laX = -1.25; laZ = -0.32; lfaX = -0.55;
+        raZ = 0.22; rfaX = -0.32;
+      }
+      break;
+    }
+    case 'push_icon': {
+      applyPostureBase();
+      const pe = performance.now() - state.pushIconStartAt;
+      if (pe < 280) {
+        // Wind-up lean back
+        rootYaw = MODEL_YAW_OFFSET + 0.35; spineX = -0.06;
+        raX = -0.45; raZ = 0.52; rfaX = -0.82;
+      } else if (pe < 680) {
+        // Forward playful push/swat right into the desktop icon!
+        rootYaw = MODEL_YAW_OFFSET + 0.52; spineX = 0.20;
+        raX = -1.18; raZ = 0.35; rfaX = -0.20; rhX = -0.3;
+        laZ = -0.36; lfaX = -0.45;
+      } else {
+        // Cheeky recoil
+        rootYaw = MODEL_YAW_OFFSET + 0.18;
+        raX = -0.65; raZ = 0.42; rfaX = -0.55;
+      }
+      break;
+    }
+    case 'bow': {
+      applyPostureBase();
+      const b = Math.sin(clamp(((state.animUntil - performance.now()) / 1900), 0, 1) * Math.PI);
+      spineX = b * 0.42; chestX = b * 0.18; headX = b * 0.24;
+      laZ = -0.10; raZ = 0.10; lfaX = -0.15; rfaX = -0.15;
+      break;
+    }
+    case 'stretch': {
+      applyPostureBase();
+      const st = Math.sin(tClock * 3.0) * 0.5 + 0.5;
+      spineX = -0.14 * st; headX = -0.18 * st;
+      laZ = -1.45; raZ = 1.45; laX = -0.45; raX = -0.45;
+      lfaX = -0.15; rfaX = -0.15;
+      break;
+    }
+    case 'nod': {
+      applyPostureBase();
+      headX = Math.sin(tClock * 13) * 0.22;
+      break;
+    }
+    case 'shake_head': {
+      applyPostureBase();
+      headY = Math.sin(tClock * 13) * 0.28;
+      break;
+    }
+    case 'dance': {
+      applyPostureBase();
+      const d = Math.sin(tClock * 8.4);
+      const d2 = Math.cos(tClock * 8.4);
+      if (state.posture === 'floor') rootY = Math.abs(d) * 0.085;
+      rootYaw = MODEL_YAW_OFFSET + d * 0.34;
+      hipsZ = d * 0.09; spineX = 0.05; headZ = -d * 0.14;
+      laZ = -0.85 + d2 * 0.55; raZ = 0.85 + d2 * 0.55;
+      laX = -0.35 + d * 0.32; raX = -0.35 - d * 0.32;
+      lfaX = -0.58; rfaX = -0.58;
+      lpZ = -0.18 - d * 0.16; rpZ = 0.18 - d * 0.16;
+      break;
+    }
+    case 'typing':
+    case 'type_with_user': {
+      applyPostureBase();
+      const tap = Math.sin(tClock * 18);
+      spineX = 0.10; headX = 0.20 + Math.sin(tClock * 3.8) * 0.035;
+      laX = -0.88 + tap * 0.08; raX = -0.88 - tap * 0.08; laZ = -0.22; raZ = 0.22;
+      lfaX = -0.68 - tap * 0.18; rfaX = -0.68 + tap * 0.18; lfaZ = 0.34; rfaZ = -0.34;
+      lhX = 0.22 + tap * 0.20; rhX = 0.22 - tap * 0.20;
+      break;
+    }
+    case 'open_app': {
+      applyPostureBase();
+      if (state.posture === 'floor') rootY = Math.abs(Math.sin(tClock * 5.2)) * 0.042;
+      rootYaw = MODEL_YAW_OFFSET + 0.16;
+      headY = 0.22; headZ = -0.06;
+      raX = -1.15; raZ = 0.56; rfaX = -0.48; rfaZ = 0.26 + Math.sin(tClock * 7) * 0.10; rhZ = 0.18;
+      laZ = -0.28; lfaX = -0.38;
+      break;
+    }
+    case 'wave': {
+      applyPostureBase();
+      if (state.posture === 'floor') rootY = Math.abs(Math.sin(tClock * 4.2)) * 0.024;
+      neckZ = 0.05; headZ = 0.09;
+      raZ = 1.42; raX = -0.38;
+      rfaZ = 0.72 + Math.sin(tClock * 9.5) * 0.42; rfaX = -0.32;
+      rhZ = Math.sin(tClock * 9.5) * 0.25;
+      laZ = -0.18; lfaX = -0.22;
+      allowCursorTrack = true;
+      break;
+    }
+    case 'pout': {
+      applyPostureBase();
+      rootYaw = MODEL_YAW_OFFSET - 0.30; headY = -0.22; headZ = -0.08; neckX = 0.06;
+      laX = -0.62; raX = -0.62; laZ = 0.18; raZ = -0.18;
+      lfaX = -1.05; rfaX = -1.05; lfaZ = 0.52; rfaZ = -0.52;
+      break;
+    }
+    case 'arrange': {
+      const sw = Math.sin(tClock * 6.5); headY = sw * 0.16;
+      laX = -0.78; raX = -0.78; laZ = -0.24; raZ = 0.24;
+      lfaX = -0.62; rfaX = -0.62; lfaZ = -0.28 + sw * 0.38; rfaZ = 0.28 + sw * 0.38;
+      break;
+    }
+    case 'minimize': {
+      const push = Math.sin(tClock * 7.5);
+      spineX = 0.10 + Math.max(0, push) * 0.08; headX = 0.14;
+      laX = -0.78 + push * 0.32; raX = -0.78 + push * 0.32; laZ = -0.22; raZ = 0.22;
+      lfaX = -0.55 + push * 0.28; rfaX = -0.55 + push * 0.28;
+      break;
+    }
+    case 'maximize': {
+      rootY = Math.abs(Math.sin(tClock * 5.5)) * 0.055; headX = -0.10;
+      laZ = -1.15; raZ = 1.15; laX = -0.35; raX = -0.35; lfaZ = -0.25; rfaZ = 0.25;
+      break;
+    }
+    case 'fall': {
+      const f = Math.sin(tClock * 20);
+      rootTiltZ = Math.sin(tClock * 10) * 0.16;
+      laX = -1.35 + f * 0.32; raX = -1.35 - f * 0.32; laZ = -0.82 - f * 0.26; raZ = 0.82 + f * 0.26;
+      lfaX = -0.52; rfaX = -0.52;
+      lulX = -0.32 + f * 0.44; rulX = -0.32 - f * 0.44; lllX = 0.56 - f * 0.28; rllX = 0.56 + f * 0.28;
+      lpZ = -0.28 - f * 0.10; rpZ = 0.28 + f * 0.10; lpX = 0.28; rpX = 0.28;
+      break;
+    }
+    case 'angry_fall':
+    case 'angry_stomp': {
+      const stomp = Math.abs(Math.sin(tClock * 12));
+      rootY = stomp * 0.032; spineX = 0.10; headX = 0.10; headY = Math.sin(tClock * 17) * 0.22;
+      laZ = -0.62 - Math.sin(tClock * 14) * 0.14; raZ = 0.62 + Math.sin(tClock * 14) * 0.14;
+      lfaX = -0.92; rfaX = -0.92; lfaZ = 0.52; rfaZ = -0.52;
+      lulX = -Math.max(0, Math.sin(tClock * 12)) * 0.22; rulX = -Math.max(0, -Math.sin(tClock * 12)) * 0.22;
+      lpZ = -0.15 - Math.sin(tClock * 17) * 0.08; rpZ = 0.15 - Math.sin(tClock * 17) * 0.08;
+      break;
+    }
+    case 'drag': {
+      rootTiltZ = -state.dragVelX * 0.30;
+      laZ = -0.68; raZ = 0.68; laX = -0.25; raX = -0.25; lfaX = -0.45; rfaX = -0.45;
+      lulX = Math.sin(tClock * 7) * 0.20 + 0.12; rulX = -Math.sin(tClock * 7) * 0.20 + 0.12; lllX = 0.35; rllX = 0.35;
+      lpZ = -0.14 - state.dragVelX * 0.20; rpZ = 0.14 - state.dragVelX * 0.20;
+      break;
+    }
+    case 'jump_happy': {
+      const j = Math.abs(Math.sin(tClock * 8.2));
+      rootY = j * 0.15;
+      laZ = -1.25 - j * 0.35; raZ = 1.25 + j * 0.35; laX = -0.30; raX = -0.30;
+      lfaZ = -0.28; rfaZ = 0.28; lfaX = -0.32; rfaX = -0.32;
+      lllX = j * 0.36; rllX = j * 0.36;
+      lpZ = -0.16 - j * 0.12; rpZ = 0.16 + j * 0.12;
+      break;
+    }
+    case 'sad_pout': {
+      spineX = 0.22; chestX = 0.08; neckX = 0.16; headX = 0.20; headY = Math.sin(tClock * 2.0) * 0.10;
+      laZ = -0.05; raZ = 0.05; laX = -0.12; raX = -0.12; lfaX = -0.28; rfaX = -0.28;
+      break;
+    }
+    case 'spin': {
+      rootYaw = MODEL_YAW_OFFSET + (tClock * 5.0) % (Math.PI * 2);
+      rootY = Math.abs(Math.sin(tClock * 5.8)) * 0.07;
+      laZ = -1.10; raZ = 1.10; lfaX = -0.22; rfaX = -0.22; lpZ = -0.25; rpZ = 0.25;
+      break;
+    }
+    case 'play_around': {
+      const p = Math.sin(tClock * 7.5);
+      rootY = Math.abs(p) * 0.095; rootYaw = MODEL_YAW_OFFSET + Math.sin(tClock * 3.2) * 0.42;
+      laZ = -0.78 + p * 0.42; raZ = 0.78 + p * 0.42;
+      lfaX = -0.62; rfaX = -0.62; lulX = p * 0.28; rulX = -p * 0.28;
+      lpZ = -0.14 - p * 0.10; rpZ = 0.14 - p * 0.10;
+      break;
+    }
+    default: {
+      applyPostureBase();
+      if (state.mood === 'bored') {
+        spineX = 0.12; headX = 0.16 + breath * 0.03; headZ = 0.10;
+        laZ = -0.08; raZ = 0.08; lfaX = -0.18; rfaX = -0.18;
+      } else if (state.mood === 'sleepy') {
+        spineX = 0.14 + breath * 0.03; headX = 0.22 + Math.sin(tClock * 0.8) * 0.06; headZ = -0.10;
+        laZ = -0.06; raZ = 0.06;
+      } else if (state.mood === 'pouty') {
+        headY = -0.24; headZ = -0.06;
+        laX = -0.58; raX = -0.58; laZ = 0.16; raZ = -0.16;
+        lfaX = -0.98; rfaX = -0.98; lfaZ = 0.48; rfaZ = -0.48;
+      } else {
+        spineX = breath * 0.018; chestX = breath * 0.014;
+        headY = Math.sin(tClock * 0.65) * 0.10;
+        headZ = (state.mood === 'curious' ? 0.10 : 0) + Math.sin(tClock * 0.5) * 0.04;
+        laZ = -0.20 + breath * 0.025; raZ = 0.20 - breath * 0.025;
+        lfaX = -0.28; rfaX = -0.28;
+      }
+      hipsZ = Math.sin(tClock * 0.9) * 0.018;
+      allowCursorTrack = true;
+      break;
+    }
+  }
+
+  // ONLY glance briefly when user actually DID something with the mouse — NO nonstop staring!
+  if (allowCursorTrack && state.cursorReact && performance.now() < state.glanceUntil) {
+    headY = state.glanceYaw * 0.78;
+    headX = state.glancePitch * 0.65;
+    neckZ = -state.glanceYaw * 0.14;
+  }
+
+  chibiRoot.position.y = damp(chibiRoot.position.y, rootY, 10, dt);
+  chibiRoot.position.z = damp(chibiRoot.position.z, rootZ, 10, dt);
+  chibiRoot.rotation.y = dampAngle(chibiRoot.rotation.y, rootYaw, 9, dt);
+  chibiRoot.rotation.z = damp(chibiRoot.rotation.z, rootTiltZ, 10, dt);
+
+  if (chibiReady) {
+    const rate = state.anim === 'fall' ? 18 : 11;
+    setBone('Hips', hipsX, hipsY, hipsZ, rate, dt);
+    setBone('Spine', spineX, 0, 0, rate, dt);
+    setBone('Chest', chestX, 0, 0, rate, dt);
+    setBone('Neck', neckX, 0, neckZ, rate, dt);
+    setBone('Head', headX, headY, headZ, rate, dt);
+    setBone('LeftArm', laX, laY, laZ, rate, dt);
+    setBone('LeftForeArm', lfaX, 0, lfaZ, rate + 2, dt);
+    setBone('LeftHand', lhX, 0, lhZ, rate + 2, dt);
+    setBone('RightArm', raX, raY, raZ, rate, dt);
+    setBone('RightForeArm', rfaX, 0, rfaZ, rate + 2, dt);
+    setBone('RightHand', rhX, 0, rhZ, rate + 2, dt);
+    setBone('LeftUpLeg', lulX, 0, 0, rate, dt);
+    setBone('LeftLowLeg', lllX, 0, 0, rate, dt);
+    setBone('LeftFoot', lfX, 0, 0, rate, dt);
+    setBone('RightUpLeg', rulX, 0, 0, rate, dt);
+    setBone('RightLowLeg', rllX, 0, 0, rate, dt);
+    setBone('RightFoot', rfX, 0, 0, rate, dt);
+    setBone('LeftPigtail', lpX, 0, lpZ, 8, dt);
+    setBone('RightPigtail', rpX, 0, rpZ, 8, dt);
+  }
+  // --- Speaking Mouth Animation (Live Gemini Audio RMS + organic bubble syllable envelope!) ---
+  let mouthTarget = 0;
+  if (state.busySpeaking && voiceAnalyser && voiceDataBuf) {
+    voiceAnalyser.getByteTimeDomainData(voiceDataBuf);
+    let sumSq = 0;
+    for (let i = 0; i < voiceDataBuf.length; i++) {
+      const v = (voiceDataBuf[i] - 128) / 128;
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / voiceDataBuf.length);
+    mouthTarget = clamp(rms * 5.2, 0.14, 1.0);
+  } else if (nowMs < state.talkUntil && !state.paused) {
+    const syl = (Math.sin(tClock * 17.5) * 0.5 + 0.5) * (0.45 + 0.55 * (Math.sin(tClock * 5.8) * 0.5 + 0.5));
+    mouthTarget = clamp(0.10 + syl * 0.85, 0, 1.0);
+  }
+  state.mouthOpenAmount = damp(state.mouthOpenAmount, mouthTarget, mouthTarget > state.mouthOpenAmount ? 22 : 14, dt);
+  if (mouthGroup) {
+    if (state.mouthOpenAmount < 0.06) {
+      mouthGroup.visible = false;
+    } else {
+      mouthGroup.visible = true;
+      mouthGroup.scale.set(0.84 + state.mouthOpenAmount * 0.24, 0.18 + state.mouthOpenAmount * 1.02, 1.0);
+    }
+  }
+
+  reportHitRects(false);
+  renderer.render(scene, camera);
+}
+
+async function playIconsNow(count = 2) {
+  if (!state.onDesktop) {
+    showBubble("I can only play with icons when we're on the desktop!", 'curious', '🖥️', 3200);
+    return { ok: false, notOnDesktop: true };
+  }
+  try {
+    const plan = await (await fetch(`${API_BASE}/api/companion/icons/plan`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ count })
+    })).json();
+    if (plan?.ok && Array.isArray(plan.moves) && plan.moves.length) {
+      startIconPushSequence(plan.moves, plan.workArea || null);
+      showBubble(`Going over to push ${plan.moves.map((m) => m.name).slice(0, 2).join(', ')}!`, 'excited', '🎲', 3800);
+    } else if (plan?.notOnDesktop) {
+      showBubble("I can only play with icons when we're on the desktop!", 'curious', '🖥️', 3200);
+    }
+    return plan;
+  } catch { return { ok: false }; }
+}
+
+async function restoreIconsNow() {
+  try {
+    const plan = await (await fetch(`${API_BASE}/api/companion/icons/restore-plan`, { method: 'POST' })).json();
+    if (plan?.ok) {
+      if (plan.alreadyNeat || !plan.moves?.length) {
+        startAnim('arrange', 1800, PRIO.USER, false);
+        showBubble('Icons are already neat!', 'happy', '✨', 3000);
+      } else {
+        startIconPushSequence(plan.moves, plan.workArea || null);
+        showBubble(`Walking over to arrange ${plan.moves.length} icon(s) back!`, 'happy', '✨', 3400);
+      }
+    }
+    return plan;
+  } catch { return { ok: false }; }
+}
+
+// --- Toy Control & Verification API ---
+window.__kira = {
+  bones: () => Object.keys(bonesByName),
+  setJoint: (name, rx = 0, ry = 0, rz = 0) => { toyOverrides[name] = [rx, ry, rz]; },
+  pose: (map) => { Object.assign(toyOverrides, map); },
+  resetPose: () => { for (const k of Object.keys(toyOverrides)) delete toyOverrides[k]; },
+  openChat,
+  sitChair: () => sitChair(false, false, 16000, PRIO.USER),
+  readBook: () => readBook(false, PRIO.USER),
+  typeWork: () => startAnim('typing', 8000, PRIO.USER, false),
+  openAppAnim: () => startAnim('open_app', 4500, PRIO.USER, false),
+  pressEnterAnim: () => { state.pressEnterStartAt = performance.now(); state.pressEnterSparked = false; startAnim('press_enter', 1150, PRIO.USER, true); },
+  dance: () => startAnim('dance', 4200, PRIO.USER, true),
+  bow: () => startAnim('bow', 1900, PRIO.USER, true),
+  stretch: () => startAnim('stretch', 2400, PRIO.USER, true),
+  moveTo: (where) => moveToWhere(where),
+  wave: () => startAnim('wave', 4500, PRIO.USER, false),
+  climbRandomTab,
+  climbDown: () => startClimbDown(null, false),
+  dropInFromAbove: () => {
+    state.posture = 'floor';
+    state.climbTarget = null; state.hopDown = null; state.targetX = null;
+    state.winX = pickEdgeX('right');
+    state.winY = state.screen.y - 240;
+    state.fallMode = 'drop'; state.vy = 100; state.vx = 0;
+    pushWindowPos(true);
+    startAnim('fall', 0, PRIO.TRANS, true);
+    setTimeout(() => {
+      if (state.posture === 'floor') {
+        startAnim('wave', 2400, PRIO.USER, false);
+        showBubble("Hi! I'm all set on your taskbar~", 'happy', '✨', 3800);
+        spawnParticles(['✨', '💖'], 4);
+      }
+    }, 1050);
+  },
+  playWithIcons: (c = 2) => playIconsNow(c),
+  restoreIcons: () => restoreIconsNow(),
+  resetToTaskbar,
+  setFullscreenPaused,
+  setScale: (s) => setScale(s, true),
+  setMood,
+  speakTest: (ms = 2400) => { state.talkUntil = performance.now() + ms; },
+  say: (text, mood = 'neutral', emoji = '') => showBubble(text, mood, emoji, 4800),
+  state: () => ({
+    posture: state.posture,
+    anim: state.anim,
+    animPriority: state.animPriority,
+    mood: state.mood,
+    scale: Number(state.scale.toFixed(2)),
+    facingYaw: Number(state.facingYaw.toFixed(2)),
+    winX: Math.round(state.winX),
+    winY: Math.round(state.winY),
+    paused: state.paused,
+    onDesktop: state.onDesktop,
+    typingActive: state.typingActive,
+    hopPhase: state.hopDown?.phase || null,
+    iconPhase: state.iconTask?.phase || null,
+    cornerMove: Boolean(state.cornerMove),
+    mouthOpen: Number(state.mouthOpenAmount.toFixed(2)),
+    bookVisible: book3D.visible,
+    kbVisible: keyboard3D.visible,
+    chairVisible: chair3D.visible,
+    anchorHwnd: state.anchorHwnd,
+    chibiReady
+  })
+};
+
+(async function init() {
+  try { const scr = await invoke('get_screen_info'); if (scr && scr.w > 200) state.screen = scr; } catch {}
+  await syncSettings();
+  state.winX = pickEdgeX('right');
+  state.winY = floorWinY();
+  pushWindowPos(true); reportHitRects(true);
+  void loadChibiModel();
+  void pollWindows();
+  void startWakeWordListener();
+  // Save original desktop icon positions once on boot (never overwrites existing baseline!)
+  void fetch(`${API_BASE}/api/companion/icons/snapshot`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: false }) }).catch(() => {});
+  rafId = requestAnimationFrame(animate);
+})();

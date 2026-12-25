@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allow Chibi windows on local backend to invoke native window commands",
+  "windows": ["companion", "setup", "settings"],
+  "remote": {
+    "urls": ["http://127.0.0.1:47230/*", "http://127.0.0.1:47230"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-companion"
+  ]
+}

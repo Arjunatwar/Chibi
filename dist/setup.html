@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Welcome to Chibi</title>
+    <link rel="icon" type="image/png" href="/assets/chibi/icon.png" />
+    <style>
+      :root {
+        --bg: #0b1020;
+        --panel: rgba(20, 27, 50, 0.90);
+        --border: rgba(125, 206, 255, 0.24);
+        --text: #f3f7ff;
+        --muted: #9eb3d4;
+        --accent: #4ad6ff;
+        --accent-2: #a076ff;
+        --pink: #ff82c8;
+        --ok: #3ce096;
+        --err: #ff6b7a;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; padding: 0; width: 100%; height: 100%;
+        overflow: hidden;
+        background:
+          radial-gradient(circle at 22% 55%, rgba(74, 214, 255, 0.22), transparent 44%),
+          radial-gradient(circle at 80% 18%, rgba(160, 118, 255, 0.22), transparent 45%),
+          linear-gradient(135deg, #090e1d 0%, #101833 55%, #161331 100%);
+        color: var(--text);
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+        user-select: none;
+      }
+      .shell {
+        display: grid;
+        grid-template-columns: 350px 1fr;
+        height: 100%;
+      }
+      /* Left live 3D Chibi showcase */
+      .left {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        overflow: hidden;
+        border-right: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      #chibi-canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .pedestal {
+        width: 210px;
+        height: 28px;
+        margin-bottom: 34px;
+        border-radius: 50%;
+        background: radial-gradient(ellipse at center, rgba(74, 214, 255, 0.42), rgba(160, 118, 255, 0.16) 55%, transparent 75%);
+        box-shadow: 0 0 36px rgba(74, 214, 255, 0.28);
+        transition: opacity 0.35s ease;
+      }
+      .setup-bubble {
+        position: absolute;
+        top: 52px;
+        left: 50%;
+        transform: translateX(-50%);
+        max-width: 290px;
+        padding: 10px 16px;
+        border-radius: 18px;
+        background: rgba(15, 21, 42, 0.92);
+        border: 1.5px solid rgba(255, 130, 200, 0.72);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+        font-size: 13.5px;
+        font-weight: 600;
+        text-align: center;
+        line-height: 1.35;
+        z-index: 4;
+      }
+      .setup-bubble::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: -7px;
+        width: 12px;
+        height: 12px;
+        background: rgba(15, 21, 42, 0.92);
+        border-right: 1.5px solid rgba(255, 130, 200, 0.72);
+        border-bottom: 1.5px solid rgba(255, 130, 200, 0.72);
+        transform: translateX(-50%) rotate(45deg);
+      }
+      /* Right setup steps */
+      .right {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 44px 48px;
+      }
+      .step { display: none; animation: fadeIn 0.28s ease; }
+      .step.active { display: block; }
+      @keyframes fadeIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .tag {
+        display: inline-block;
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8px;
+        text-transform: uppercase;
+        color: #82e8ff;
+        background: rgba(74, 214, 255, 0.14);
+        border: 1px solid rgba(74, 214, 255, 0.4);
+      }
+      h1 {
+        margin: 14px 0 8px;
+        font-size: 32px;
+        line-height: 1.1;
+        background: linear-gradient(100deg, #fff 10%, #8be9ff 60%, #d2a8ff 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      p {
+        margin: 0 0 22px;
+        color: var(--muted);
+        font-size: 14.5px;
+        line-height: 1.55;
+      }
+      label {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #d7e6ff;
+        margin-bottom: 8px;
+      }
+      input[type="password"], input[type="text"] {
+        width: 100%;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1.5px solid rgba(255, 255, 255, 0.16);
+        background: rgba(20, 29, 54, 0.92);
+        color: var(--text);
+        font-size: 14px;
+        outline: none;
+        user-select: text;
+      }
+      input:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(74, 214, 255, 0.18);
+      }
+      .key-link-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-top: 10px;
+        margin-bottom: 22px;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .key-link {
+        color: var(--accent);
+        font-weight: 600;
+        text-decoration: none;
+        cursor: pointer;
+      }
+      .key-link:hover { text-decoration: underline; }
+      .btn {
+        width: 100%;
+        padding: 13px 18px;
+        border: none;
+        border-radius: 12px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #091124;
+        font-size: 14.5px;
+        font-weight: 800;
+        cursor: pointer;
+        transition: transform 0.12s ease, opacity 0.15s ease;
+      }
+      .btn:hover { transform: translateY(-1px); }
+      .btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+      .btn.ghost {
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        font-weight: 600;
+        margin-top: 10px;
+      }
+      .msg {
+        min-height: 18px;
+        margin-top: 10px;
+        font-size: 12.5px;
+        color: var(--err);
+      }
+      .msg.ok { color: var(--ok); }
+      .dots {
+        display: flex;
+        gap: 6px;
+        margin-top: 26px;
+      }
+      .dot {
+        width: 24px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+      }
+      .dot.on {
+        background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <div class="left">
+        <div id="setup-bubble" class="setup-bubble">Hi! Add your Gemini key so I can wake up~</div>
+        <canvas id="chibi-canvas"></canvas>
+        <div id="pedestal" class="pedestal"></div>
+      </div>
+
+      <div class="right">
+        <!-- Step 1: Gemini API Key -->
+        <div id="step-1" class="step active">
+          <span class="tag">First-Time Setup</span>
+          <h1>Meet Chibi</h1>
+          <p>Your tiny 3D desktop companion for Windows. Paste your Gemini API key to bring her to life on your taskbar.</p>
+
+          <label for="key-input">Gemini API Key</label>
+          <input id="key-input" type="password" placeholder="AIza..." autocomplete="off" />
+
+          <div class="key-link-row">
+            <span>Need a key? It takes 10 seconds.</span>
+            <a id="get-key-link" class="key-link" href="#">Get a free Gemini key →</a>
+          </div>
+
+          <button id="continue-btn" class="btn">Continue</button>
+          <div id="step1-msg" class="msg"></div>
+
+          <div class="dots"><div class="dot on"></div><div class="dot"></div></div>
+        </div>
+
+        <!-- Step 2: Start with Windows? -->
+        <div id="step-2" class="step">
+          <span class="tag">One Quick Question</span>
+          <h1>Start with Windows?</h1>
+          <p>Should Chibi automatically pop onto your taskbar whenever you turn on your PC? You can change this anytime in Settings.</p>
+
+          <button id="autostart-yes" class="btn">Yes, start with Windows &amp; hop down!</button>
+          <button id="autostart-no" class="btn ghost">No, I'll open her myself</button>
+          <div id="step2-msg" class="msg ok"></div>
+
+          <div class="dots"><div class="dot on"></div><div class="dot on"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import * as THREE from '/assets/three.module.min.js';
+
+      const invoke = window.__TAURI__?.core?.invoke
+        ? (cmd, args) => window.__TAURI__.core.invoke(cmd, args)
+        : async () => null;
+
+      // --- Left Panel: Live 3D Chibi Model ---
+      const canvas = document.getElementById('chibi-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      renderer.setPixelRatio(Math.min(Math.max((window.devicePixelRatio || 1) * 1.5, 2.0), 3.0));
+      renderer.setSize(350, 520, false);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.14;
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(25, 350 / 520, 0.1, 20);
+      camera.position.set(0.04, 0.70, 3.18);
+      camera.lookAt(0, 0.56, 0);
+
+      scene.add(new THREE.HemisphereLight(0xfffaff, 0x8070a8, 1.9));
+      const key = new THREE.DirectionalLight(0xfff6ee, 1.48); key.position.set(2.2, 3.6, 3.4); scene.add(key);
+      const fill = new THREE.DirectionalLight(0xd0eeff, 0.8); fill.position.set(-2.5, 1.9, 2.5); scene.add(fill);
+      const rim = new THREE.DirectionalLight(0xffc8ec, 0.9); rim.position.set(-0.6, 2.6, -2.8); scene.add(rim);
+
+      const root = new THREE.Group();
+      scene.add(root);
+      const bonesByName = {};
+      let mode = 'wave'; // 'wave' | 'excited' | 'dropping'
+      let dropStart = 0;
+
+      function attachArms(bm) {
+        const dressMat = new THREE.MeshStandardMaterial({ color: 0xD89178, roughness: 0.80, emissive: 0x22100c, emissiveIntensity: 0.10 });
+        const coreMat = new THREE.MeshStandardMaterial({ color: 0xB8735C, roughness: 0.88 });
+        const laceMat = new THREE.MeshStandardMaterial({ color: 0xFFF4EC, roughness: 0.74, emissive: 0x1a1512, emissiveIntensity: 0.08 });
+        const skinMat = new THREE.MeshStandardMaterial({ color: 0xCFA288, roughness: 0.74, emissive: 0x20110c, emissiveIntensity: 0.08 });
+        const sealMat = new THREE.MeshStandardMaterial({ color: 0xC98068, roughness: 0.84, emissive: 0x1e0e0a, emissiveIntensity: 0.08 });
+        if (bm.Spine) { const bs = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.076, 0.175, 20), sealMat); bs.scale.set(1.18, 1, 0.72); bs.position.set(0, 0.042, 0.004); bm.Spine.add(bs); }
+        if (bm.Hips) { const wb = new THREE.Mesh(new THREE.CylinderGeometry(0.076, 0.118, 0.145, 22), sealMat); wb.scale.set(1.16, 1, 0.82); wb.position.set(0, 0.014, 0.005); bm.Hips.add(wb); }
+        for (const side of ['Left', 'Right']) {
+          const dir = side === 'Left' ? -1 : 1;
+          const a = bm[side + 'Arm'], f = bm[side + 'ForeArm'], h = bm[side + 'Hand'];
+          if (!a || !f || !h) continue;
+          const puff = new THREE.Mesh(new THREE.SphereGeometry(0.044, 18, 16), dressMat); puff.scale.set(1.04, 1.12, 1.02); puff.position.set(dir * 0.008, -0.006, 0); a.add(puff);
+          const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.020, 0.040, 8, 14), skinMat); up.position.set(dir * 0.019, -0.040, 0); up.rotation.z = dir * 0.46; a.add(up);
+          const cf = new THREE.Mesh(new THREE.TorusGeometry(0.027, 0.0072, 10, 20), laceMat); cf.position.set(dir * 0.019, -0.041, 0); cf.rotation.x = Math.PI / 2; cf.rotation.y = dir * 0.42; a.add(cf);
+          f.add(new THREE.Mesh(new THREE.SphereGeometry(0.0195, 14, 12), skinMat));
+          const fc = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.046, 8, 14), skinMat); fc.position.set(dir * 0.015, -0.034, 0); fc.rotation.z = dir * 0.42; f.add(fc);
+          h.add(new THREE.Mesh(new THREE.SphereGeometry(0.0155, 12, 10), skinMat));
+          const p = new THREE.Mesh(new THREE.SphereGeometry(0.023, 16, 14), skinMat); p.scale.set(0.86, 1.16, 0.62); p.position.set(dir * 0.004, -0.018, 0.002); p.rotation.z = dir * 0.14; h.add(p);
+          const th = new THREE.Mesh(new THREE.CapsuleGeometry(0.0075, 0.012, 6, 10), skinMat); th.position.set(-dir * 0.012, -0.012, 0.009); th.rotation.z = -dir * 0.62; th.rotation.x = -0.35; h.add(th);
+        }
+      }
+
+      (async () => {
+        const meta = await (await fetch('/assets/chibi/chibi_meta.json?v=10')).json();
+        const buf = await (await fetch('/assets/chibi/chibi_mesh.bin?v=10')).arrayBuffer();
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, meta.parts.position.offset, meta.parts.position.bytes / 4), 3));
+        g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(buf, meta.parts.normal.offset, meta.parts.normal.bytes / 4), 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(buf, meta.parts.uv.offset, meta.parts.uv.bytes / 4), 2));
+        g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(buf, meta.parts.skinIndex.offset, meta.parts.skinIndex.bytes / 2), 4));
+        g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(buf, meta.parts.skinWeight.offset, meta.parts.skinWeight.bytes / 4), 4));
+        g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, meta.parts.index.offset, meta.parts.index.bytes / 4), 1));
+        const tex = await new Promise((res) => new THREE.TextureLoader().load('/assets/chibi/' + (meta.textures.albedo || 'albedo_2k.png') + '?v=10', (t) => { t.flipY = true; t.colorSpace = THREE.SRGBColorSpace; t.generateMipmaps = false; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.minFilter = THREE.LinearFilter; t.magFilter = THREE.LinearFilter; res(t); }, undefined, () => res(null)));
+        const bones = meta.bones.map((b) => { const bn = new THREE.Bone(); bn.name = b.name; bonesByName[b.name] = bn; return bn; });
+        meta.bones.forEach((b, i) => {
+          if (b.parent >= 0) { const pp = meta.bones[b.parent].pos; bones[i].position.set(b.pos[0] - pp[0], b.pos[1] - pp[1], b.pos[2] - pp[2]); bones[b.parent].add(bones[i]); }
+          else bones[i].position.set(b.pos[0], b.pos[1], b.pos[2]);
+        });
+        attachArms(bonesByName);
+        const sm = new THREE.SkinnedMesh(g, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.76, emissive: new THREE.Color(0x281816), emissiveIntensity: 0.13, side: THREE.DoubleSide }));
+        sm.frustumCulled = false; sm.add(bones[0]); sm.bind(new THREE.Skeleton(bones));
+        root.add(sm);
+      })();
+
+      function sb(name, x, y, z) { const b = bonesByName[name]; if (b) b.rotation.set(x, y, z); }
+      let t0 = performance.now();
+      function loop(now) {
+        requestAnimationFrame(loop);
+        const t = (now - t0) / 1000;
+        if (mode === 'wave') {
+          root.position.y = Math.sin(t * 2.5) * 0.015;
+          root.rotation.y = Math.sin(t * 0.9) * 0.14;
+          sb('RightArm', -0.35, 0, 1.42);
+          sb('RightForeArm', -0.30, 0, 0.70 + Math.sin(t * 6.5) * 0.42);
+          sb('LeftArm', 0, 0, -0.22);
+          sb('Head', 0.02, Math.sin(t * 1.1) * 0.08, 0.08);
+          sb('LeftPigtail', Math.sin(t * 2) * 0.04, 0, -0.05);
+          sb('RightPigtail', Math.sin(t * 2) * 0.04, 0, 0.05);
+        } else if (mode === 'excited') {
+          const j = Math.abs(Math.sin(t * 7.5));
+          root.position.y = j * 0.12;
+          root.rotation.y = Math.sin(t * 2.5) * 0.18;
+          sb('LeftArm', -0.32, 0, -1.25 - j * 0.25);
+          sb('RightArm', -0.32, 0, 1.25 + j * 0.25);
+          sb('LeftForeArm', -0.25, 0, 0); sb('RightForeArm', -0.25, 0, 0);
+          sb('Head', -0.05, 0, Math.sin(t * 4) * 0.08);
+        } else if (mode === 'dropping') {
+          const e = (now - dropStart) / 1000;
+          // Cute upward leap (0..0.22s), then drop straight down off the setup window onto the desktop!
+          root.position.y = e < 0.22 ? Math.sin((e / 0.22) * Math.PI / 2) * 0.22 : 0.22 - Math.pow((e - 0.22) * 2.3, 2) * 1.85;
+          sb('LeftArm', -0.35, 0, -1.15); sb('RightArm', -0.35, 0, 1.15);
+          sb('LeftUpLeg', -0.45, 0, 0); sb('RightUpLeg', -0.45, 0, 0);
+          sb('LeftLowLeg', 0.65, 0, 0); sb('RightLowLeg', 0.65, 0, 0);
+          sb('LeftPigtail', 0.52, 0, -0.22); sb('RightPigtail', 0.52, 0, 0.22);
+        }
+        renderer.render(scene, camera);
+      }
+      requestAnimationFrame(loop);
+
+      // --- Setup Flow Logic ---
+      const bubble = document.getElementById('setup-bubble');
+      const keyInput = document.getElementById('key-input');
+      const msg1 = document.getElementById('step1-msg');
+      const continueBtn = document.getElementById('continue-btn');
+
+      document.getElementById('get-key-link').addEventListener('click', (e) => {
+        e.preventDefault();
+        void invoke('open_external_url', { url: 'https://aistudio.google.com/apikey' });
+      });
+
+      continueBtn.addEventListener('click', async () => {
+        const keyVal = keyInput.value.trim();
+        if (!keyVal) {
+          msg1.textContent = 'Please paste your Gemini API key first.';
+          msg1.className = 'msg';
+          return;
+        }
+        continueBtn.disabled = true;
+        msg1.textContent = 'Checking your key…';
+        msg1.className = 'msg ok';
+        try {
+          const resp = await fetch('/api/config/apikey', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ apiKey: keyVal })
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data?.ok) {
+            msg1.textContent = data?.error || 'Could not validate that key. Double-check and try again.';
+            msg1.className = 'msg';
+            continueBtn.disabled = false;
+            return;
+          }
+          // Key verified! Advance to startup question
+          mode = 'excited';
+          bubble.textContent = 'Yay! One last question before I hop down~';
+          document.getElementById('step-1').classList.remove('active');
+          document.getElementById('step-2').classList.add('active');
+        } catch {
+          msg1.textContent = 'Local server is still warming up — try again in a second.';
+          msg1.className = 'msg';
+          continueBtn.disabled = false;
+        }
+      });
+
+      keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') continueBtn.click(); });
+
+      async function finishAndDrop(autoStart) {
+        document.getElementById('autostart-yes').disabled = true;
+        document.getElementById('autostart-no').disabled = true;
+        document.getElementById('pedestal').style.opacity = '0';
+        bubble.textContent = 'See you on your desktop! Wheee~';
+        mode = 'dropping';
+        dropStart = performance.now();
+        document.getElementById('step2-msg').textContent = 'Hopping down onto your taskbar…';
+        setTimeout(() => {
+          void invoke('complete_setup', { autoStart });
+        }, 720);
+      }
+
+      document.getElementById('autostart-yes').addEventListener('click', () => finishAndDrop(true));
+      document.getElementById('autostart-no').addEventListener('click', () => finishAndDrop(false));
+    </script>
+  </body>
+</html>

@@ -1,0 +1,218 @@
+{
+  "vertexCount": 181150,
+  "triangleCount": 69020,
+  "bones": [
+    {
+      "name": "Root",
+      "parent": -1,
+      "pos": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Hips",
+      "parent": 0,
+      "pos": [
+        0.0,
+        0.21,
+        0.0
+      ]
+    },
+    {
+      "name": "Spine",
+      "parent": 1,
+      "pos": [
+        0.0,
+        0.295,
+        0.0
+      ]
+    },
+    {
+      "name": "Chest",
+      "parent": 2,
+      "pos": [
+        0.0,
+        0.39,
+        0.0
+      ]
+    },
+    {
+      "name": "Neck",
+      "parent": 3,
+      "pos": [
+        0.0,
+        0.455,
+        0.01
+      ]
+    },
+    {
+      "name": "Head",
+      "parent": 4,
+      "pos": [
+        0.0,
+        0.495,
+        0.01
+      ]
+    },
+    {
+      "name": "LeftArm",
+      "parent": 3,
+      "pos": [
+        -0.092,
+        0.415,
+        0.03
+      ]
+    },
+    {
+      "name": "LeftForeArm",
+      "parent": 6,
+      "pos": [
+        -0.128,
+        0.342,
+        0.03
+      ]
+    },
+    {
+      "name": "LeftHand",
+      "parent": 7,
+      "pos": [
+        -0.158,
+        0.275,
+        0.03
+      ]
+    },
+    {
+      "name": "RightArm",
+      "parent": 3,
+      "pos": [
+        0.092,
+        0.415,
+        0.03
+      ]
+    },
+    {
+      "name": "RightForeArm",
+      "parent": 9,
+      "pos": [
+        0.128,
+        0.342,
+        0.03
+      ]
+    },
+    {
+      "name": "RightHand",
+      "parent": 10,
+      "pos": [
+        0.158,
+        0.275,
+        0.03
+      ]
+    },
+    {
+      "name": "LeftUpLeg",
+      "parent": 1,
+      "pos": [
+        -0.052,
+        0.18,
+        0.0
+      ]
+    },
+    {
+      "name": "LeftLowLeg",
+      "parent": 12,
+      "pos": [
+        -0.052,
+        0.09,
+        0.0
+      ]
+    },
+    {
+      "name": "LeftFoot",
+      "parent": 13,
+      "pos": [
+        -0.052,
+        0.028,
+        0.01
+      ]
+    },
+    {
+      "name": "RightUpLeg",
+      "parent": 1,
+      "pos": [
+        0.052,
+        0.18,
+        0.0
+      ]
+    },
+    {
+      "name": "RightLowLeg",
+      "parent": 15,
+      "pos": [
+        0.052,
+        0.09,
+        0.0
+      ]
+    },
+    {
+      "name": "RightFoot",
+      "parent": 16,
+      "pos": [
+        0.052,
+        0.028,
+        0.01
+      ]
+    },
+    {
+      "name": "LeftPigtail",
+      "parent": 5,
+      "pos": [
+        -0.175,
+        0.64,
+        -0.105
+      ]
+    },
+    {
+      "name": "RightPigtail",
+      "parent": 5,
+      "pos": [
+        0.175,
+        0.64,
+        -0.105
+      ]
+    }
+  ],
+  "parts": {
+    "position": {
+      "offset": 0,
+      "bytes": 2173800
+    },
+    "normal": {
+      "offset": 2173800,
+      "bytes": 2173800
+    },
+    "uv": {
+      "offset": 4347600,
+      "bytes": 1449200
+    },
+    "skinIndex": {
+      "offset": 5796800,
+      "bytes": 1449200
+    },
+    "skinWeight": {
+      "offset": 7246000,
+      "bytes": 2898400
+    },
+    "index": {
+      "offset": 10144400,
+      "bytes": 828240
+    }
+  },
+  "textures": {
+    "albedo": "albedo_2k.png",
+    "normal": "normal.jpg",
+    "roughness": "roughness.jpg",
+    "metallic": "metallic.jpg"
+  }
+}

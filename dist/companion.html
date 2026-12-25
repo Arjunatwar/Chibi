@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KIRA Companion</title>
+    <link rel="stylesheet" href="/assets/companion-stage.css" />
+  </head>
+  <body>
+    <canvas id="kc-canvas"></canvas>
+    <div id="kc-bubble" class="kc-bubble is-hidden"></div>
+    <div id="kc-particles" class="kc-particles"></div>
+    <div id="kc-menu" class="kc-menu is-hidden"></div>
+    <form id="kc-chat" class="kc-chat is-hidden">
+      <input id="kc-chat-input" type="text" placeholder="Talk to Chibi… (Esc to close)" autocomplete="off" />
+      <button type="submit">Send</button>
+    </form>
+    <script type="module" src="/assets/companion-stage.js"></script>
+  </body>
+</html>

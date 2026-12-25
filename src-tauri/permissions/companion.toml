@@ -1,0 +1,21 @@
+[[permission]]
+identifier = "allow-companion"
+description = "Allow all Chibi desktop companion native commands"
+commands.allow = [
+  "set_hit_rects",
+  "set_dragging",
+  "set_focusable",
+  "get_screen_info",
+  "get_companion_telemetry",
+  "set_pause_fullscreen",
+  "set_always_on_top",
+  "move_companion",
+  "list_windows",
+  "open_settings",
+  "open_external_url",
+  "set_auto_start",
+  "get_auto_start",
+  "complete_setup",
+  "reopen_setup",
+  "quit_app"
+]

@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+src-tauri/target/
+src-tauri/gen/
+
+# Secrets, local user state & backups
+.env
+.env.*
+secrets*.json
+*.pem
+*.key
+backups/
+companion/state.json
+companion/desktop-icons-backup.json
+
+# Large binary helpers & compiled installers (distributed separately in releases)
+bin/
+*.exe
+*.bin
+!dist/assets/chibi/chibi_mesh.bin
+*.msi
+*.log
+
+# OS / editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
