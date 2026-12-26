@@ -2213,7 +2213,7 @@ try {
         '  $t = $rd.Text.Trim()',
         '  if ($t -match "(?i)\\b(chibi|chiby|chibby|chibbi|cheebi|shibi)\\b") { Write-Output ("MATCH_DICT:" + $t); exit 0 }',
         '  $wc = ($t -split "\\s+").Count',
-        '  if ($wc -ge 2 -or $rd.Confidence -ge 0.72) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }',
+        '  if (($wc -ge 3 -and $rd.Confidence -ge 0.45) -or $rd.Confidence -ge 0.72) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }',
         '}',
         '$eng2 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
         '$choices = New-Object System.Speech.Recognition.Choices @("Chibi","Hey Chibi","Hi Chibi","OK Chibi","Chibi Chibi")',
