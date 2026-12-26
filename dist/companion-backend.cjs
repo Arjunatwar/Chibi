@@ -235,6 +235,28 @@ $resultObj = [ordered]@{
 if ($action -eq "list") {
     $fg = $wins | Where-Object { $_.active } | Select-Object -First 1
     $resultObj.activeWindow = $fg
+} elseif ($action -eq "minimize_one") {
+    $hwndsRaw = $env:KIRA_WIN_HWNDS
+    $target = $null
+    if ($hwndsRaw -match '^\d+$') {
+        $id = [long]$hwndsRaw
+        $target = $visible | Where-Object { $_.hwnd -eq $id } | Select-Object -First 1
+    }
+    if (-not $target) {
+        $target = $visible | Where-Object { $_.active } | Select-Object -First 1
+    }
+    if (-not $target) {
+        $target = $visible | Select-Object -First 1
+    }
+    if ($target) {
+        [void][KiraWinHelper]::ShowWindow([IntPtr]$target.hwnd, 6)
+        $resultObj.affected = 1
+        $resultObj.hwnds = @($target.hwnd)
+        $resultObj.title = $target.title
+    } else {
+        $resultObj.affected = 0
+        $resultObj.hwnds = @()
+    }
 } elseif ($action -eq "minimize_all") {
     $saved = @()
     foreach ($win in $visible) {
@@ -1048,6 +1070,20 @@ function registerCompanionRoutes(app, deps) {
         reply: r.ok ? (r.affected ? `All neat! Arranged ${r.affected} window(s) for you~` : 'No open windows to arrange right now!') : `Couldn't arrange windows: ${r.error}`
       });
     }
+    if (action === 'minimize_one') {
+      const hwnd = req.body?.hwnd ? String(req.body.hwnd).replace(/\D/g, '') : '';
+      const r = await runWinAction('minimize_one', hwnd ? { hwnds: [hwnd] } : {});
+      if (r.ok && Array.isArray(r.hwnds) && r.hwnds.length) {
+        lastMinimizedHwnds = [...new Set([...lastMinimizedHwnds, ...r.hwnds.map(String)])].slice(-20);
+      }
+      return res.json({
+        ...r,
+        animation: 'minimize',
+        emotion: r.ok ? 'angry' : 'sad',
+        bubbleEmoji: '💢',
+        reply: r.ok && r.affected ? 'Hmph! Minimized your tab!' : 'Nothing to minimize right now.'
+      });
+    }
     if (action === 'minimize_all') {
       const r = await runWinAction('minimize_all');
       return res.json({
@@ -1359,6 +1395,22 @@ function registerCompanionRoutes(app, deps) {
           }
         }
       }
+    }
+
+    // 00. Cute apology / calm-down handler!
+    if (/^\s*(?:i'?m\s+)?(?:so\s+)?(?:sorry|my\s+bad|forgive\s+me|calm\s+down|chill|don'?t\s+be\s+mad|maaf\s*(?:kar\s*do|karo)?)\b/i.test(text)) {
+      const reply = pickFresh('forgive', [
+        'Hmph... okay, I forgive you this time!',
+        'Fine, apology accepted! Be gentle next time~',
+        'Alright, not mad anymore! Give me a pat though~'
+      ]);
+      rememberReply(reply);
+      return {
+        ok: true, transcript: text, reply,
+        emotion: 'happy', animation: 'calm_down',
+        bubbleEmoji: '💖', targetX: null,
+        voiceToggle: null, speak: readState().voiceEnabled, actions: []
+      };
     }
 
     if (PLAY_ICONS_PATTERN.test(text)) {

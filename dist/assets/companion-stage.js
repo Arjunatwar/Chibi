@@ -546,7 +546,7 @@ const state = {
   menuOpen: false, chatOpen: false,
   idleNextAt: performance.now() + 7500,
   lastWinPollAt: 0, lastTelemAt: 0, lastMoveSentAt: 0, lastRectSentAt: 0, lastAutoClimbAt: 0, lastStateSyncAt: 0,
-  windows: [], seenHwnds: null, history: [], angryUntil: 0, busySpeaking: false
+  windows: [], seenHwnds: null, history: [], angryUntil: 0, angryPranksLeft: 0, nextAngryPrankAt: 0, angryPrank: null, busySpeaking: false
 };
 
 // Props strictly follow active FSM state — zero mixed/leaking props!
@@ -889,7 +889,15 @@ function startRagdoll(opts = {}) {
   state.vx = vx;
   state.vy = vy;
   if (thrown || angry) {
-    state.angryUntil = performance.now() + (thrown ? 16000 : 8000);
+    if (thrown) {
+    state.angryUntil = performance.now() + 42000;
+    state.angryPranksLeft = 2;
+    state.nextAngryPrankAt = performance.now() + 5600;
+  } else if (angry) {
+    state.angryUntil = performance.now() + 34000;
+    state.angryPranksLeft = 1;
+    state.nextAngryPrankAt = performance.now() + 5200;
+  }
     setMood('angry', thrown ? 20000 : 14000);
   }
 }
@@ -904,7 +912,20 @@ function joltRagdoll(strength = 1.0, dirX = 0) {
   }
 }
 
+function calmDownFromAngry(sayLine = 'Okay, okay... apology accepted!') {
+  state.angryUntil = 0;
+  state.angryPranksLeft = 0;
+  state.angryPrank = null;
+  setMood('happy', 14000);
+  showBubble(sayLine, 'happy', '💖', 3200);
+  spawnParticles(['💖', '✨'], 3);
+  if (state.posture === 'floor') startAnim('jump_happy', 1600, PRIO.USER, true);
+}
+
 function triggerAngryFall(reasonLine = null) {
+  state.angryUntil = performance.now() + 34000;
+  state.angryPranksLeft = 1;
+  state.nextAngryPrankAt = performance.now() + 5200;
   if (state.fallMode === 'angry' && state.anim === 'fall') return;
   clearAnchor();
   state.climbTarget = null; state.hopDown = null; state.queuedAction = null;
@@ -1284,6 +1305,7 @@ function applyBackendAnim(anim, targetNormX, moveTo = null) {
     startAnim('press_enter', 1150, PRIO.USER, true);
     return;
   }
+  if (anim === 'calm_down') { calmDownFromAngry(data.reply || 'Fine, apology accepted!'); return; }
   if (anim === 'sit_chair') { sitChair(true, state.movieMode, state.movieMode ? 0 : 15000, PRIO.USER); return; }
   if (anim === 'sit_taskbar') { sitTaskbar(true, 0, PRIO.USER); return; }
   if (anim === 'stand') { standUp(true, PRIO.USER); return; }
@@ -1823,8 +1845,12 @@ function finishPointer(e) {
   } else {
     const headCutoff = FEET_SCREEN_Y - 102 * state.scale;
     if (ds.localY < headCutoff) {
-      setMood('happy', 10000); showBubble(pick(HEADPAT_LINES), 'happy', '💖', 2600); spawnParticles(['💖'], 2);
-      if (state.posture === 'floor') startAnim('jump_happy', 1500, PRIO.USER, false);
+      if (performance.now() < state.angryUntil || state.angryPrank) {
+        calmDownFromAngry('Hmph... okay, fine! Apology accepted~');
+      } else {
+        setMood('happy', 10000); showBubble(pick(HEADPAT_LINES), 'happy', '💖', 2600); spawnParticles(['💖'], 2);
+        if (state.posture === 'floor') startAnim('jump_happy', 1500, PRIO.USER, false);
+      }
     } else {
       setMood('pouty', 10000); showBubble(pick(POKE_LINES), 'pouty', '😒', 2200);
       if (state.posture === 'floor') startAnim('pout', 1800, PRIO.USER, false);
@@ -2096,8 +2122,84 @@ function animate(nowMs) {
 
   const fY = floorWinY();
 
-  // --- Spatial State 0A: Corner Move (walks or climbs smoothly right into any of the 4 desktop corners!) ---
-  if (state.cornerMove && !state.isDragging) {
+  // --- Angry Mischief Mode: when mad, climbs right up to the active tab and minimizes it (or nudges icons!) ---
+  const ANGRY_PRANK_LINES = [
+    'Hmph! Minimized your tab! Say sorry first!',
+    'Boop! No working until you apologize!',
+    'Told you I was mad! Bye-bye tab!',
+    'Oops, my hand slipped on minimize~'
+  ];
+  if (!state.angryPrank && nowMs < state.angryUntil && state.angryPranksLeft > 0 && nowMs >= state.nextAngryPrankAt &&
+      !state.isDragging && !state.paused && !state.chatOpen && !state.menuOpen && !state.iconTask && !state.cornerMove &&
+      state.anim !== 'fall' && state.anim !== 'climb_up' && state.anim !== 'climb_down' && state.animPriority <= PRIO.AUTO) {
+    const targetWin = state.windows.find((w) => w.active && !w.minimized && w.w >= 200)
+      || state.windows.find((w) => !w.minimized && w.w >= 200);
+    state.angryPranksLeft -= 1;
+    state.nextAngryPrankAt = nowMs + 16000;
+    if (targetWin) {
+      state.posture = 'floor';
+      state.climbTarget = null; state.hopDown = null; state.targetX = null;
+      clearAnchor();
+      state.angryPrank = {
+        kind: 'minimize_tab',
+        phase: 'travel',
+        targetX: clampWinX(targetWin.x + targetWin.w - WIN_W + sidePadPx() - 26),
+        targetY: clampWinY(targetWin.y - 26),
+        hwnd: targetWin.hwnd,
+        timer: 0,
+        committed: false
+      };
+      showBubble('Hmph! Going to hide your tab!', 'angry', '💢', 2400);
+      spawnParticles(['💢'], 2);
+      startAnim('climb_up', 0, PRIO.TRANS, true);
+    } else if (state.onDesktop) {
+      void playIconsNow(2);
+      showBubble('Hmph! Moving your icons since you made me mad!', 'angry', '💢', 3400);
+    }
+  }
+
+  // --- Spatial State 0A: Angry Tab Minimize Prank (flies/climbs to top-right -> slaps minimize!) ---
+  if (state.angryPrank && !state.isDragging) {
+    const ap = state.angryPrank;
+    if (ap.phase === 'travel') {
+      const dx = ap.targetX - state.winX;
+      const dy = ap.targetY - state.winY;
+      const dist = Math.hypot(dx, dy);
+      const speed = 320;
+      if (dist <= speed * dt + 4) {
+        state.winX = ap.targetX; state.winY = ap.targetY;
+        ap.phase = 'slap'; ap.timer = 0;
+        state.facingYaw = 0;
+        pushWindowPos(true);
+        startAnim('minimize', 950, PRIO.TRANS, true);
+      } else {
+        state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
+        state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+        state.facingYaw = Math.abs(dx) > 6 ? Math.sign(dx) * 0.48 : 0;
+        pushWindowPos(false);
+      }
+    } else if (ap.phase === 'slap') {
+      ap.timer += dt;
+      if (!ap.committed && ap.timer >= 0.34) {
+        ap.committed = true;
+        spawnParticles(['💢', '😏'], 4);
+        showBubble(pick(ANGRY_PRANK_LINES), 'angry', '💢', 4000);
+        void fetch(`${API_BASE}/api/companion/window-action`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'minimize_one', hwnd: String(ap.hwnd) })
+        }).catch(() => {});
+      }
+      if (ap.timer >= 0.92) {
+        state.angryPrank = null;
+        state.facingYaw = 0;
+        // Hop back down onto taskbar with a sassy pout (never setup_drop's happy greeting!)
+        state.fallMode = 'prank_drop'; state.vy = 60; state.vx = 0;
+        startAnim('fall', 0, PRIO.TRANS, true);
+      }
+    }
+  }
+  // --- Spatial State 0B: Corner Move (walks or climbs smoothly right into any of the 4 desktop corners!) ---
+  else if (state.cornerMove && !state.isDragging) {
     const cm = state.cornerMove;
     const dx = cm.targetX - state.winX;
     const dy = cm.targetY - state.winY;
@@ -2255,6 +2357,14 @@ function animate(nowMs) {
         startAnim('wave', 2400, PRIO.USER, true);
         showBubble("Hi! I'm all set on your taskbar~", 'happy', '✨', 3800);
         spawnParticles(['✨', '💖'], 4);
+      } else pushWindowPos(false);
+    } else if (state.fallMode === 'prank_drop') {
+      state.vy = Math.min(1100, state.vy + 1650 * dt);
+      state.winY += state.vy * dt;
+      if (state.winY >= fY) {
+        state.winY = fY; state.vy = 0; state.fallMode = 'none'; pushWindowPos(true);
+        startAnim('angry_stomp', 2000, PRIO.USER, true);
+        spawnParticles(['💢'], 2);
       } else pushWindowPos(false);
     } else if (ragdoll.active && ragdoll.phase === 'air') {
       state.vy = Math.min(1450, state.vy + 1950 * dt);
@@ -3473,6 +3583,13 @@ window.__kira = {
   },
   speakTest: (ms = 2400) => { state.talkUntil = performance.now() + ms; },
   testSearchSuggest: (query, engine = 'Google') => triggerSearchSuggestion(query, engine, true),
+  testAngryPrank: () => {
+    state.angryUntil = performance.now() + 42000;
+    state.angryPranksLeft = 1;
+    state.nextAngryPrankAt = 0;
+    state.animPriority = PRIO.REST;
+    state.anim = 'idle';
+  },
   say: (text, mood = 'neutral', emoji = '') => showBubble(text, mood, emoji, 4800),
   state: () => ({
     posture: state.posture,
