@@ -2551,7 +2551,7 @@ function animate(nowMs) {
             P.rfaX = -0.68 + bW * 0.24; P.rfaZ = -0.32 + halfW * 0.24;
           }
           P.lhX = bW * 0.28; P.rhX = -bcW * 0.28;
-          P.lhY = treb * 0.38 * halfW; P.rhY = -treb * 0.38 * halfCW;
+          P.lhY = treb * 0.38 * halfW; P.rhY = -treb * 0.38 * bcW;
         } else if (style === 'lofi_sway') {
           // Dreamy figure-8 body wave, effortless shoulder float, soft trailing wrists
           const s = Math.sin(pH * 0.5);
@@ -2576,7 +2576,7 @@ function animate(nowMs) {
             P.lfaX = -0.52 - bW * 0.16; P.lfaZ = 0.24 - halfW * 0.18;
           } else {
             // Gentle cheek-near-hand sway
-            P.raZ = 0.78 + halfCA * 0.22; P.raX = -0.64 + bA * 0.16; P.rfaX = -0.84 + bF * 0.18; P.rfaZ = 0.24;
+            P.raZ = 0.78 + bcA * 0.22; P.raX = -0.64 + bA * 0.16; P.rfaX = -0.84 + bF * 0.18; P.rfaZ = 0.24;
             P.laZ = -0.28 + drift1 * 0.08; P.laX = -0.28 + bF * 0.12; P.lfaX = -0.66;
           }
           P.lhZ = halfW * 0.26; P.rhZ = bcW * 0.28; P.lhX = bW * 0.18; P.rhX = -bW * 0.18;
