@@ -2178,7 +2178,8 @@ function animate(nowMs) {
       } else {
         state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
         state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
-        state.facingYaw = Math.abs(dx) > 6 ? Math.sign(dx) * 0.48 : 0;
+        // Face INTO the window/wall while climbing up toward the minimize button!
+        state.facingYaw = Math.PI * 0.94;
         pushWindowPos(false);
       }
     } else if (ap.phase === 'slap') {
@@ -2501,8 +2502,8 @@ function animate(nowMs) {
       }
     } else if (ct.phase === 'ascending') {
       const dy = ct.targetY - state.winY, step = 165 * dt;
-      // Playful 3/4 side climb angle so you see her face, reaching hands, and pumping knees!
-      state.facingYaw = (ct.winX + ct.w / 2 > state.screen.x + state.screen.w / 2 ? -0.46 : 0.46);
+      // Face INTO the window/wall while climbing up (realistic hands-on-surface climb!)
+      state.facingYaw = Math.PI * 0.94;
       if (Math.abs(dy) <= step + 1) {
         state.winY = ct.targetY;
         state.anchorHwnd = ct.hwnd; state.anchorWinX = ct.winX; state.anchorWinY = ct.winY;
@@ -3622,7 +3623,7 @@ window.__kira = {
     state.anim = 'idle';
   },
   climbAnimTest: () => {
-    state.facingYaw = 0.42;
+    state.facingYaw = Math.PI * 0.94;
     state.posture = 'floor';
     startAnim('climb_up', 0, PRIO.USER, true);
   },
