@@ -536,9 +536,12 @@ const state = {
   videoSpikeUntil: 0,
   mediaTestOverride: null, // optional test hook for visual verification
   seenSearchKeys: new Set(),
-  pendingSearchTimer: null,
+  seenSiteKeys: new Set(),
+  lastBrowserSearch: null, // { engine, query }
+  lastSiteAskAt: 0,
   lastSearchSuggestAt: 0,
   searchSuggestBusy: false,
+  dizzyUntil: 0,
   followUpUntil: 0,
   menuOpen: false, chatOpen: false,
   idleNextAt: performance.now() + 7500,
@@ -1002,6 +1005,36 @@ function extractWebSearch(rawTitle) {
   return null;
 }
 
+function extractOpenSiteName(rawTitle) {
+  const t = String(rawTitle || '').trim();
+  if (!t || !/\b(google chrome|microsoft edge|mozilla firefox|brave|opera|vivaldi|arc)\b/i.test(t)) return null;
+  const core = t
+    .replace(/\s*[-–—]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi|Arc)(?:\s*\(.*\))?\s*$/i, '')
+    .replace(/^\(\d+\+?\)\s*/, '')
+    .trim();
+  if (!core || /^(new tab|home|settings|extensions|downloads|history|bookmarks|blank)$/i.test(core)) return null;
+  const known = core.match(/\b(YouTube|GitHub|Reddit|Instagram|Twitter|X\.com|Wikipedia|Stack Overflow|Netflix|Prime Video|Twitch|Discord|ChatGPT|Claude|LinkedIn|Pinterest|Spotify|Amazon|Flipkart|Canva|Figma|Notion|LeetCode)\b/i);
+  if (known) return known[1];
+  const tail = core.split(/\s*[-–—|]\s*/).pop() || '';
+  const clean = tail.trim();
+  if (clean.length >= 3 && clean.length <= 24 && !/\b(search|login|sign in|bank|otp|password|checkout|payment)\b/i.test(clean)) return clean;
+  return null;
+}
+
+const SITE_ASK_LINES = [
+  (s) => `Wow, you opened ${s}! What's on your mind?`,
+  (s) => `Ooh, ${s}! What are you checking out?`,
+  (s) => `Jumping onto ${s}? What's on your mind?`,
+  (s) => `Hey, ${s}! Tell me if you want any tips~`
+];
+
+const DIZZY_SHAKE_LINES = [
+  'Whoa! I feel so dizzy, stop shaking me!',
+  'Waaah! Everything is spinning, I feel dizzy!',
+  'Hey! My head is spinning! Too much shaking!',
+  'Stop, stop! I feel super dizzy right now!'
+];
+
 async function triggerSearchSuggestion(query, engine, force = false) {
   if (state.paused || state.searchSuggestBusy || !state.webSearchSuggest) return null;
   if (!force && (state.isDragging || state.chatOpen || state.menuOpen)) return null;
@@ -1081,20 +1114,38 @@ async function pollWindows() {
     const wasMovie = state.movieMode;
     state.movieMode = detected; state.movieTitle = detected ? active.title : '';
 
-    // Privacy-safe Web Search Monitor (reads active browser search title only — works even when maximized!)
+    // Privacy-safe browser search/site tracker: NEVER gives unsolicited tips!
+    // Stores last search silently for on-demand tips, and occasionally asks "what's on your mind?".
     if (state.webSearchSuggest && !state.isDragging && !state.chatOpen && !state.menuOpen) {
       const fg = list.find((w) => w.active && !w.minimized);
-      const hit = fg?.title ? extractWebSearch(fg.title) : null;
-      if (hit && hit.query.length >= 3) {
-        const key = `${hit.engine}|${hit.query.toLowerCase()}`;
-        const nowS = performance.now();
-        if (!state.seenSearchKeys.has(key) && (nowS - state.lastSearchSuggestAt > 18000)) {
-          state.seenSearchKeys.add(key);
-          if (state.seenSearchKeys.size > 100) state.seenSearchKeys.clear();
-          clearTimeout(state.pendingSearchTimer);
-          state.pendingSearchTimer = setTimeout(() => {
-            void triggerSearchSuggestion(hit.query, hit.engine, false);
-          }, 950);
+      if (fg?.title) {
+        const hit = extractWebSearch(fg.title);
+        if (hit && hit.query.length >= 3) {
+          state.lastBrowserSearch = hit;
+          const skey = `${hit.engine}|${hit.query.toLowerCase()}`;
+          if (!state.seenSearchKeys.has(skey) && performance.now() - state.lastSiteAskAt > 45000 && state.animPriority <= PRIO.AUTO) {
+            state.seenSearchKeys.add(skey);
+            if (state.seenSearchKeys.size > 100) state.seenSearchKeys.clear();
+            state.lastSiteAskAt = performance.now();
+            setMood('curious', 12000);
+            showBubble(pick([
+              `Ooh, searching ${hit.engine}! What's on your mind?`,
+              `Curiosity check! Want any suggestions for that search?`,
+              `Hey, I saw you opened a search. Ask if you want tips~`
+            ]), 'curious', '👀', 5200);
+          }
+        } else {
+          const site = extractOpenSiteName(fg.title);
+          if (site) {
+            const wkey = site.toLowerCase();
+            if (!state.seenSiteKeys.has(wkey) && performance.now() - state.lastSiteAskAt > 50000 && state.animPriority <= PRIO.AUTO) {
+              state.seenSiteKeys.add(wkey);
+              if (state.seenSiteKeys.size > 60) state.seenSiteKeys.clear();
+              state.lastSiteAskAt = performance.now();
+              setMood('curious', 10000);
+              showBubble(pick(SITE_ASK_LINES)(site), 'curious', '👀', 4800);
+            }
+          }
         }
       }
     }
@@ -1345,22 +1396,7 @@ async function pollTelemetry() {
         state.dragWatchDist = 0;
       }
 
-      // Vigorous mouse shake anywhere on screen!
-      if (Math.abs(moveX) > 18 && speed > 720) {
-        const dir = Math.sign(moveX);
-        if (state.shakeLastDir && dir !== state.shakeLastDir) {
-          if (now - state.shakeWindowAt > 950) { state.shakeSwipes = 1; state.shakeWindowAt = now; }
-          else state.shakeSwipes += 1;
-        }
-        state.shakeLastDir = dir;
-        if (state.shakeSwipes >= 4 && now > state.shakeCooldownAt && state.animPriority <= PRIO.AUTO) {
-          state.shakeSwipes = 0;
-          state.shakeCooldownAt = now + 18000;
-          glanceAt(2400);
-          setMood('pouty', 8000);
-          showBubble('Hey! Stop shaking the mouse, dizzy~', 'pouty', '😵', 3000);
-        }
-      }
+      // Mouse-shake dizzy removed — Chibi only gets dizzy when you actually grab & shake HER!
 
       // Fast swoosh right past Chibi
       if (speed > 1350 && dist < 155 && now > state.swooshCooldownAt && state.animPriority <= PRIO.AUTO) {
@@ -1554,8 +1590,12 @@ async function startVoice() {
           const pcm16 = new Int16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2));
           const f32 = new Float32Array(pcm16.length); for (let k = 0; k < pcm16.length; k++) f32[k] = pcm16[k] / 32768;
           const buf = audioCtx.createBuffer(1, f32.length, Number(msg.sampleRate) || 24000); buf.copyToChannel(f32, 0);
-          const s = audioCtx.createBufferSource(); s.buffer = buf; s.connect(voiceAnalyser || audioCtx.destination);
-          const st = Math.max(audioCtx.currentTime + 0.02, nextPlayTime); s.start(st); nextPlayTime = st + buf.duration;
+          const s = audioCtx.createBufferSource(); s.buffer = buf;
+          // Bright, cute youthful pitch lift (~+2.4 semitones) on top of Gemini's Leda voice!
+          s.playbackRate.value = 1.15;
+          s.connect(voiceAnalyser || audioCtx.destination);
+          const dur = buf.duration / s.playbackRate.value;
+          const st = Math.max(audioCtx.currentTime + 0.02, nextPlayTime); s.start(st); nextPlayTime = st + dur;
           s.onended = () => { if (audioCtx && audioCtx.currentTime >= nextPlayTime - 0.05) state.busySpeaking = false; };
         } else if (msg.type === 'interrupted') { nextPlayTime = audioCtx?.currentTime || 0; state.busySpeaking = false; }
       } catch {}
@@ -1655,6 +1695,13 @@ chatForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = chatInput.value.trim(); if (!text) return;
   chatInput.value = ''; closeChat();
+  // On-demand search suggestions! Only triggers when the user actually asks.
+  if (/\b(any\s+suggestions?|give\s+me\s+(?:a\s+)?(?:suggestion|tip)s?|suggest\s+(?:something|me)|tip\s+for\s+(?:my|this)\s+search|what\s+(?:do\s+you|should\s+i)\s+(?:suggest|check)|help\s+with\s+(?:my|this)\s+search)\b/i.test(text) && state.lastBrowserSearch) {
+    startAnim('nod', 1500, PRIO.USER, false);
+    showBubble('Checking your search for a tip...', 'curious', '💡', 4000);
+    void triggerSearchSuggestion(state.lastBrowserSearch.query, state.lastBrowserSearch.engine, true);
+    return;
+  }
   startAnim('typing', 9000, PRIO.USER, false); showBubble('Typing… ⌨️', 'work', '⌨️', 9000);
   try {
     const resp = await fetch(`${API_BASE}/api/companion/chat`, {
@@ -1676,7 +1723,7 @@ canvas.addEventListener('pointerdown', (e) => {
   closeMenu(); if (state.chatOpen) closeChat();
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   void invoke('set_dragging', { dragging: true });
-  dragState = { id: e.pointerId, startSX: e.screenX, startSY: e.screenY, startWinX: state.winX, startWinY: state.winY, lastSX: e.screenX, localY: e.clientY, moved: false, samples: [{ sx: e.screenX, sy: e.screenY, t: performance.now() }] };
+  dragState = { id: e.pointerId, startSX: e.screenX, startSY: e.screenY, startWinX: state.winX, startWinY: state.winY, lastSX: e.screenX, localY: e.clientY, moved: false, samples: [{ sx: e.screenX, sy: e.screenY, t: performance.now() }], shakeDir: 0, shakeCount: 0, shakeStart: 0, gotDizzy: false };
 });
 window.addEventListener('pointermove', (e) => {
   if (!dragState || e.pointerId !== dragState.id) return;
@@ -1691,7 +1738,26 @@ window.addEventListener('pointermove', (e) => {
     canvas.classList.add('is-dragging');
   }
   if (dragState.moved) {
-    state.dragVelX = clamp((e.screenX - dragState.lastSX) * 0.14, -1.6, 1.6);
+    const moveStepX = e.screenX - dragState.lastSX;
+    state.dragVelX = clamp(moveStepX * 0.14, -1.6, 1.6);
+    // Real drag-shake dizzy detection: shaking CHIBI left-right rapidly!
+    if (Math.abs(moveStepX) >= 12) {
+      const dir = Math.sign(moveStepX);
+      if (dragState.shakeDir && dir !== dragState.shakeDir) {
+        if (now - dragState.shakeStart > 1200) { dragState.shakeCount = 1; dragState.shakeStart = now; }
+        else dragState.shakeCount += 1;
+      }
+      dragState.shakeDir = dir;
+      if (dragState.shakeCount >= 4 && now > state.shakeCooldownAt) {
+        dragState.shakeCount = 0;
+        dragState.gotDizzy = true;
+        state.shakeCooldownAt = now + 5000;
+        state.dizzyUntil = now + 3800;
+        setMood('pouty', 9000);
+        showBubble(pick(DIZZY_SHAKE_LINES), 'pouty', '💫', 3600);
+        spawnParticles(['💫', '🌀'], 4);
+      }
+    }
     dragState.lastSX = e.screenX;
     dragState.samples.push({ sx: e.screenX, sy: e.screenY, t: now });
     while (dragState.samples.length > 10 || (dragState.samples.length > 2 && now - dragState.samples[0].t > 120)) {
@@ -1722,7 +1788,7 @@ function finishPointer(e) {
       throwVy = clamp((s1.sy - s0.sy) / dtS, -1100, 950);
     }
     const throwSpeed = Math.hypot(throwVx, throwVy);
-    const isThrow = throwSpeed >= 340;
+    const isThrow = !ds.gotDizzy && throwSpeed >= 340;
 
     const cx = state.winX + WIN_W / 2, hipsY = state.winY + sitEdgeHipsScreenY();
     const hitWin = !isThrow && state.windows.find((w) => !w.minimized && !w.maximized && w.w >= 180 && Math.abs(hipsY - w.y) <= 55 && cx >= w.x + 28 && cx <= w.x + w.w - 28);
@@ -1747,7 +1813,12 @@ function finishPointer(e) {
       showBubble('Whoa—!', 'curious', '❗', 2000);
     } else {
       state.winY = floorWinY(); pushWindowPos(true); state.posture = 'floor';
-      startAnim('idle', 0, PRIO.REST, true);
+      if (ds.gotDizzy) {
+        setMood('pouty', 9000);
+        startAnim('pout', 3200, PRIO.USER, true);
+      } else {
+        startAnim('idle', 0, PRIO.REST, true);
+      }
     }
   } else {
     const headCutoff = FEET_SCREEN_Y - 102 * state.scale;
@@ -3193,6 +3264,16 @@ function animate(nowMs) {
       allowCursorTrack = true;
       break;
     }
+  }
+
+  // Subtle swaying dizzy wobble whenever she was just shaken dizzy!
+  if (nowMs < state.dizzyUntil && state.anim !== 'fall') {
+    const sw = Math.sin(tClock * 10.5);
+    const sw2 = Math.cos(tClock * 7.2);
+    headZ += sw * 0.22;
+    headY += sw2 * 0.18;
+    spineZ += sw * 0.08;
+    rootTiltZ += sw * 0.09;
   }
 
   // ONLY glance briefly when user actually DID something with the mouse — NO nonstop staring!

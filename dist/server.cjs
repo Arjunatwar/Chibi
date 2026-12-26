@@ -13304,7 +13304,7 @@ var DEFAULT_MODELS = [
     recommendedTasks: ["live_voice"],
     description: "Realtime voice conversation (speech in, speech out, barge-in).",
     enabled: true,
-    options: { voiceName: "Aoede" }
+    options: { voiceName: "Leda" }
   },
   {
     id: "gemini-3.8-live",
@@ -13322,7 +13322,7 @@ var DEFAULT_MODELS = [
     recommendedTasks: ["live_voice"],
     description: "Newer realtime voice model.",
     enabled: true,
-    options: { voiceName: "Aoede" }
+    options: { voiceName: "Leda" }
   },
   {
     id: "gemini-embedding-001",
@@ -15481,7 +15481,7 @@ var DEFAULT_APP_SETTINGS = {
     showTaskHud: true
   },
   voice: {
-    voiceName: "Aoede",
+    voiceName: "Leda",
     transcriber: "base",
     style: "natural",
     pitch: 0,
@@ -25545,8 +25545,8 @@ function createGeminiLiveVoiceStream(deps, signal) {
   const apiKey = getGeminiApiKey();
   if (!apiKey) return { speak: async () => { throw new Error("Gemini API key is required for Hybrid voice mode."); }, close: () => {} };
   const settings = deps?.runtime?.settings?.get?.();
-  const rawVoice = String(settings?.voice?.voiceName || "Achernar").trim();
-  const voiceName = GEMINI_LIVE_ALLOWED_VOICES.has(rawVoice) ? rawVoice : "Achernar";
+  const rawVoice = String(settings?.voice?.voiceName || "Leda").trim();
+  const voiceName = GEMINI_LIVE_ALLOWED_VOICES.has(rawVoice) ? rawVoice : "Leda";
   const ai = new import_genai4.GoogleGenAI({ apiKey });
   const candidateModels = ["gemini-4-live", "gemini-3.8-live"];
   let activeModelIdx = 0;
