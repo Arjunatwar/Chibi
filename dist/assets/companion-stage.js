@@ -2140,11 +2140,14 @@ function animate(nowMs) {
       state.posture = 'floor';
       state.climbTarget = null; state.hopDown = null; state.targetX = null;
       clearAnchor();
+      // Place Chibi's body/hands RIGHT beside the window's top-right minimize button (—)!
+      const minBtnX = targetWin.x + targetWin.w - 110;
+      const bodyTopOffset = FEET_SCREEN_Y - Math.round(125 * state.scale);
       state.angryPrank = {
         kind: 'minimize_tab',
         phase: 'travel',
-        targetX: clampWinX(targetWin.x + targetWin.w - WIN_W + sidePadPx() - 26),
-        targetY: clampWinY(targetWin.y - 26),
+        targetX: clampWinX(minBtnX - WIN_W / 2),
+        targetY: clampWinY(targetWin.y - bodyTopOffset),
         hwnd: targetWin.hwnd,
         timer: 0,
         committed: false
@@ -2497,8 +2500,9 @@ function animate(nowMs) {
         pushWindowPos(false);
       }
     } else if (ct.phase === 'ascending') {
-      const dy = ct.targetY - state.winY, step = 152 * dt;
-      state.facingYaw = Math.PI * 0.88; // Face INTO the window while climbing up!
+      const dy = ct.targetY - state.winY, step = 165 * dt;
+      // Playful 3/4 side climb angle so you see her face, reaching hands, and pumping knees!
+      state.facingYaw = (ct.winX + ct.w / 2 > state.screen.x + state.screen.w / 2 ? -0.46 : 0.46);
       if (Math.abs(dy) <= step + 1) {
         state.winY = ct.targetY;
         state.anchorHwnd = ct.hwnd; state.anchorWinX = ct.winX; state.anchorWinY = ct.winY;
@@ -2682,13 +2686,40 @@ function animate(nowMs) {
       break;
     }
     case 'climb_up': {
-      const s = Math.sin(tClock * 11.0);
-      rootY = Math.abs(s) * 0.03; spineX = 0.10; headX = -0.32;
-      laX = -2.15 + s * 0.58; raX = -2.15 - s * 0.58; laZ = -0.22; raZ = 0.22;
-      lfaX = -0.55 - s * 0.40; rfaX = -0.55 + s * 0.40; lhX = 0.35; rhX = 0.35;
-      lulX = -0.78 - s * 0.48; rulX = -0.78 + s * 0.48;
-      lllX = 0.98 + s * 0.36; rllX = 0.98 - s * 0.36; lfX = -0.25; rfX = -0.25;
-      lpX = 0.22 + Math.sin(tClock * 11) * 0.10; rpX = 0.22 - Math.sin(tClock * 11) * 0.10;
+      // Natural contralateral wall-climb / crawl:
+      // Left arm reaches HIGH while right knee drives UP (and vice versa), with elbow flare,
+      // hip/torso counter-twist, forearm pull lag, and eager upward gaze!
+      const ph = tClock * 7.6;
+      const s = Math.sin(ph);
+      const c = Math.cos(ph);
+      const sLag = Math.sin(ph - 0.55);
+      const lReach = Math.max(0, s);
+      const rReach = Math.max(0, -s);
+      rootX = c * 0.028;
+      rootY = Math.pow(Math.abs(s), 1.4) * 0.042;
+      rootTiltZ = -s * 0.085;
+      hipsZ = s * 0.14; hipsY = s * 0.18; hipsX = 0.06;
+      spineX = 0.14; spineZ = -sLag * 0.12; spineY = -sLag * 0.18;
+      chestX = 0.05; chestY = -sLag * 0.12;
+      neckX = -0.10; headX = -0.26 + Math.abs(c) * 0.06; headY = sLag * 0.18; headZ = -s * 0.09;
+      // Wide bent rock-climbing arms: reaching arm extends up-out, pulling arm bends tight by ribs!
+      laX = -1.65 - lReach * 0.42 + rReach * 0.78;
+      raX = -1.65 - rReach * 0.42 + lReach * 0.78;
+      laZ = -0.44 - lReach * 0.22;
+      raZ = 0.44 + rReach * 0.22;
+      lfaX = -0.48 - rReach * 0.78 + Math.max(0, c) * 0.18;
+      rfaX = -0.48 - lReach * 0.78 + Math.max(0, -c) * 0.18;
+      lfaZ = 0.34; rfaZ = -0.34;
+      lhX = 0.38 - lReach * 0.25; rhX = 0.38 - rReach * 0.25;
+      // Opposite knee drive! Left arm high <-> right knee tucked high!
+      lulX = -0.28 - rReach * 0.88;
+      rulX = -0.28 - lReach * 0.88;
+      lulZ = -0.18; rulZ = 0.18;
+      lllX = 0.42 + rReach * 0.96;
+      rllX = 0.42 + lReach * 0.96;
+      lfX = -0.16 - rReach * 0.25; rfX = -0.16 - lReach * 0.25;
+      lpX = 0.26 + Math.abs(sLag) * 0.12; rpX = 0.26 + Math.abs(sLag) * 0.12;
+      lpZ = -0.14 - c * 0.10; rpZ = 0.14 - c * 0.10;
       break;
     }
     case 'climb_down': {
@@ -3589,6 +3620,11 @@ window.__kira = {
     state.nextAngryPrankAt = 0;
     state.animPriority = PRIO.REST;
     state.anim = 'idle';
+  },
+  climbAnimTest: () => {
+    state.facingYaw = 0.42;
+    state.posture = 'floor';
+    startAnim('climb_up', 0, PRIO.USER, true);
   },
   say: (text, mood = 'neutral', emoji = '') => showBubble(text, mood, emoji, 4800),
   state: () => ({
