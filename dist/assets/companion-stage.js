@@ -1197,11 +1197,12 @@ async function pollWindows() {
       }
     }
 
-    // Active-window-only movie mode (only in windowed mode — fullscreen games/video auto-pause via Rust!)
+    // Active-window-only movie mode (keep movieMode alive during YouTube/browser videos too so popcorn stays visible!)
     const active = list.find((w) => w.active && !w.minimized && !w.maximized);
     const detected = Boolean(active && !EDITOR_RE.test(active.title || '') && MOVIE_RE.test(active.title || ''));
     const wasMovie = state.movieMode;
-    state.movieMode = detected; state.movieTitle = detected ? active.title : '';
+    state.movieMode = detected || state.mediaKind === 'video';
+    state.movieTitle = detected ? active.title : (state.mediaKind === 'video' ? state.mediaTitle : '');
 
     // Privacy-safe browser search/site tracker: NEVER gives unsolicited tips!
     // Stores last search silently for on-demand tips, and occasionally asks "what's on your mind?".
@@ -1626,9 +1627,11 @@ async function startWakeWordListener() {
       if (total < ctx.sampleRate * 0.28) return;
       const merged = new Float32Array(total); let off = 0;
       for (const ch of allChunks) { merged.set(ch, off); off += ch.length; }
-      hearBusy = true; micStatus.clipsSent += 1; pushMicDiag();
       const followUpActive = performance.now() < state.followUpUntil;
-      if (followUpActive) showBubble('Listening…', 'listen', '👂', 3600);
+      const nowClip = performance.now();
+      if (!followUpActive && state._lastHearSentAt && nowClip - state._lastHearSentAt < 2500) return;
+      state._lastHearSentAt = nowClip;
+      hearBusy = true; micStatus.clipsSent += 1; pushMicDiag();
       const ctrl = new AbortController();
       const abortTimer = setTimeout(() => ctrl.abort(), 11000);
       try {
@@ -1654,17 +1657,17 @@ async function startWakeWordListener() {
       if (now - lastDiagAt > 2500) { lastDiagAt = now; pushMicDiag(); }
 
       if (!speaking) {
-        if (rms < 0.018) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
+        if (rms < 0.024) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
         preRoll.push(copy); if (preRoll.length > 8) preRoll.shift();
-        const startThresh = Math.max(0.011, noiseFloor * 2.5);
+        const startThresh = Math.max(0.022, noiseFloor * 3.8);
         if (rms > startThresh) { speaking = true; speechStart = now; silenceStart = 0; chunks = [...preRoll]; preRoll = []; }
       } else {
         chunks.push(copy);
-        const overMax = now - speechStart > 4500;
-        const stopThresh = Math.max(0.007, noiseFloor * 1.7);
+        const overMax = now - speechStart > 4200;
+        const stopThresh = Math.max(0.012, noiseFloor * 2.2);
         if (rms < stopThresh) {
           if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 520 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
+          if (now - silenceStart > 560 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
         } else {
           silenceStart = 0;
           if (overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
@@ -2174,17 +2177,49 @@ async function pollMedia() {
         if (vk && !state.askedVideoKeys.has(vk)) {
           if (!state.videoOfferKey || state.videoOfferKey !== vk) {
             state.videoOfferKey = vk;
-            state.videoOfferAt = performance.now() + 9000;
-          } else if (performance.now() >= state.videoOfferAt && !state.isDragging && !state.chatOpen && state.animPriority <= PRIO.AUTO) {
+            state.videoStartedAt = performance.now();
+            state.videoOfferAt = performance.now() + 15000;
+          } else if (performance.now() >= state.videoOfferAt && !state.videoReviewBusy && !state.isDragging && !state.chatOpen && state.animPriority <= PRIO.AUTO) {
             state.askedVideoKeys.add(vk);
             if (state.askedVideoKeys.size > 80) state.askedVideoKeys.clear();
-            state.followUpUntil = performance.now() + 18000;
-            setMood('curious', 12000);
-            showBubble('Want a review of this video, or info about someone in it?', 'curious', '🎬', 5200);
+            state.videoReviewBusy = true;
+            void fetch(`${API_BASE}/api/companion/video-auto-review`, {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ phase: 'watching', title: state.mediaTitle || '' })
+            })
+              .then((r) => r.json())
+              .then((d) => {
+                if (d?.ok && d.review) {
+                  setMood(d.sawSelf ? 'excited' : 'curious', 12000);
+                  showBubble(d.review, d.sawSelf ? 'excited' : 'curious', d.sawSelf ? '✨' : '🎬', 5600);
+                  if (d.sawSelf) spawnParticles(['✨', '💖'], 4);
+                }
+              })
+              .catch(() => {})
+              .finally(() => { state.videoReviewBusy = false; });
           }
         }
       } else {
+        // If a video just finished after watching >= 25s, give a quick wrap-up reaction once!
+        if (prevKind === 'video' && state.videoOfferKey && state.videoStartedAt && (performance.now() - state.videoStartedAt) >= 25000 && !state.videoReviewBusy) {
+          const prevTitle = state.mediaTitle || '';
+          state.videoReviewBusy = true;
+          void fetch(`${API_BASE}/api/companion/video-auto-review`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phase: 'finished', title: prevTitle })
+          })
+            .then((r) => r.json())
+            .then((d) => {
+              if (d?.ok && d.review) {
+                setMood('happy', 10000);
+                showBubble(d.review, 'happy', '🎬', 5200);
+              }
+            })
+            .catch(() => {})
+            .finally(() => { state.videoReviewBusy = false; });
+        }
         state.videoOfferKey = '';
+        state.videoStartedAt = 0;
       }
       if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && state.animPriority <= PRIO.AUTO && !state.isDragging) {
         sitChair(false, true, 0, PRIO.AUTO);
@@ -2805,6 +2840,11 @@ function animate(nowMs) {
 
   let allowCursorTrack = false;
 
+  // Hard invariant: standing/moving/dancing/spinning anims MUST exit chair/taskbar_sit so legs NEVER stand inside the 3D chair!
+  if ((state.posture === 'chair' || state.posture === 'taskbar_sit') &&
+      ['walk', 'climb_up', 'climb_down', 'fall', 'drag', 'dance', 'dance_music', 'spin', 'play_around'].includes(state.anim)) {
+    state.posture = 'floor';
+  }
   switch (state.anim) {
     case 'walk': {
       const spd = (state.mood === 'bored' || state.mood === 'sleepy') ? 6.5 : 9.4;
@@ -3388,12 +3428,14 @@ function animate(nowMs) {
       break;
     }
     case 'arrange': {
+      applyPostureBase();
       const sw = Math.sin(tClock * 6.5); headY = sw * 0.16;
       laX = -0.78; raX = -0.78; laZ = -0.24; raZ = 0.24;
       lfaX = -0.62; rfaX = -0.62; lfaZ = -0.28 + sw * 0.38; rfaZ = 0.28 + sw * 0.38;
       break;
     }
     case 'minimize': {
+      applyPostureBase();
       const push = Math.sin(tClock * 7.5);
       spineX = 0.10 + Math.max(0, push) * 0.08; headX = 0.14;
       laX = -0.78 + push * 0.32; raX = -0.78 + push * 0.32; laZ = -0.22; raZ = 0.22;
@@ -3401,7 +3443,9 @@ function animate(nowMs) {
       break;
     }
     case 'maximize': {
-      rootY = Math.abs(Math.sin(tClock * 5.5)) * 0.055; headX = -0.10;
+      applyPostureBase();
+      if (state.posture === 'floor') rootY = Math.abs(Math.sin(tClock * 5.5)) * 0.055;
+      headX = -0.10;
       laZ = -1.15; raZ = 1.15; laX = -0.35; raX = -0.35; lfaZ = -0.25; rfaZ = 0.25;
       break;
     }
@@ -3482,11 +3526,15 @@ function animate(nowMs) {
     }
     case 'angry_fall':
     case 'angry_stomp': {
+      applyPostureBase();
       const stomp = Math.abs(Math.sin(tClock * 12));
-      rootY = stomp * 0.032; spineX = 0.10; headX = 0.10; headY = Math.sin(tClock * 17) * 0.22;
+      if (state.posture === 'floor') {
+        rootY = stomp * 0.032;
+        lulX = -Math.max(0, Math.sin(tClock * 12)) * 0.22; rulX = -Math.max(0, -Math.sin(tClock * 12)) * 0.22;
+      }
+      spineX = 0.10; headX = 0.10; headY = Math.sin(tClock * 17) * 0.22;
       laZ = -0.62 - Math.sin(tClock * 14) * 0.14; raZ = 0.62 + Math.sin(tClock * 14) * 0.14;
       lfaX = -0.92; rfaX = -0.92; lfaZ = 0.52; rfaZ = -0.52;
-      lulX = -Math.max(0, Math.sin(tClock * 12)) * 0.22; rulX = -Math.max(0, -Math.sin(tClock * 12)) * 0.22;
       lpZ = -0.15 - Math.sin(tClock * 17) * 0.08; rpZ = 0.15 - Math.sin(tClock * 17) * 0.08;
       break;
     }
@@ -3498,15 +3546,23 @@ function animate(nowMs) {
       break;
     }
     case 'jump_happy': {
+      applyPostureBase();
       const j = Math.abs(Math.sin(tClock * 8.2));
-      rootY = j * 0.15;
+      if (state.posture === 'floor') {
+        rootY = j * 0.15;
+        lllX = j * 0.36; rllX = j * 0.36;
+      } else {
+        // Seated cheer bounce without legs ever leaving the chair cushion!
+        spineX = -0.04 - j * 0.06;
+        lllX += j * 0.18; rllX += j * 0.18;
+      }
       laZ = -1.25 - j * 0.35; raZ = 1.25 + j * 0.35; laX = -0.30; raX = -0.30;
       lfaZ = -0.28; rfaZ = 0.28; lfaX = -0.32; rfaX = -0.32;
-      lllX = j * 0.36; rllX = j * 0.36;
       lpZ = -0.16 - j * 0.12; rpZ = 0.16 + j * 0.12;
       break;
     }
     case 'sad_pout': {
+      applyPostureBase();
       spineX = 0.22; chestX = 0.08; neckX = 0.16; headX = 0.20; headY = Math.sin(tClock * 2.0) * 0.10;
       laZ = -0.05; raZ = 0.05; laX = -0.12; raX = -0.12; lfaX = -0.28; rfaX = -0.28;
       break;

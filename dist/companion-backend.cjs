@@ -1589,7 +1589,7 @@ function registerCompanionRoutes(app, deps) {
       'Give concise, playful, natural ONE-sentence speech-bubble replies (under 18 words). No markdown asterisks (*), no bullet lists, and NEVER give unsolicited advice or suggestions unless the user actually asks for one.',
       'ALWAYS vary your phrasing naturally — never recycle the same catchphrase, greeting, or sentence structure twice in a row.',
       recentReplies.length ? `Do NOT repeat or closely paraphrase any of your recent lines: ${recentReplies.slice(-6).map((s) => `"${s}"`).join(' | ')}` : '',
-      'When the user asks where a button is (like Search, Send, Close), asks for a review of the ongoing video, asks who is on screen, or asks what is on their screen, call viewScreen first to actually SEE the screenshot before answering — never say you cannot see the screen without looking first!',
+      'When the user asks where a button is (like Search, Send, Close), asks for a review of the ongoing video, asks who is on screen, or asks what is on their screen, call viewScreen first to actually SEE the screenshot before answering — never say you cannot see the screen without looking first! If you ever see yourself in a picture, video, or website (a cute little chibi girl with brown pigtails and a peach/pink dress, or the name/logo "Chibi"), react excitedly and ask: "Wait... is that ME?! Wow!"',
       'When the user asks about weather/location without naming a city, call getWeatherAndLocation (it handles permission cleanly).',
       'When the user asks you to type something, call typeText directly. When asked to press Enter, call pressKey(key="enter"). When asked to text/message someone, call sendTextMessage directly.',
       'Execute searchWeb/searchYouTube/openWebsite/openApplication ONLY when explicitly asked in this message. Never trigger tools on random ambient speech or lecture sentences.',
@@ -2144,6 +2144,45 @@ try {
     }
   });
 
+  let lastAutoVideoReviewAt = 0;
+
+  app.post('/api/companion/video-auto-review', async (req, res) => {
+    const now = Date.now();
+    if (now - lastAutoVideoReviewAt < 90_000) return res.json({ ok: false, skipped: 'cooldown' });
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) return res.json({ ok: false, skipped: 'no_key' });
+    lastAutoVideoReviewAt = now;
+    const phase = req.body?.phase === 'finished' ? 'finished' : 'watching';
+    const title = String(req.body?.title || gsmtcState.title || '').trim();
+    const artist = String(gsmtcState.artist || '').trim();
+    let shotB64 = null;
+    try {
+      const cap = await executeDesktopTool('viewScreen', { max_dim: 1280, quality: 72 });
+      if (cap?.ok && cap.data_base64) shotB64 = cap.data_base64;
+    } catch {}
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const prompt = phase === 'finished'
+        ? `The user just finished watching a video${title ? ` titled "${title}"${artist ? ` by ${artist}` : ''}` : ''}. Give your own quick, playful, natural 1-sentence opinion or mini review on it! Do NOT ask "want a review?". No markdown or asterisks.`
+        : `Look at the screenshot of the video currently playing${title ? ` ("${title}"${artist ? ` by ${artist}` : ''})` : ''}. FIRST: if you see a picture, thumbnail, or clip of YOURSELF (a cute small chibi girl with brown pigtails and a peach/pink dress, or the Chibi app/logo/website), start with "Is that me?! Wow!" and give one playful line! Otherwise, give your own genuine, short 1-sentence reaction or mini review of the video right now (do NOT ask "want a review?"). No markdown or asterisks.`;
+      const out = await callCompanionGemini(
+        ai,
+        'You are Chibi, a cute, lively youthful feminine 3D desktop companion. Share natural 1-sentence speech-bubble reactions with zero markdown.',
+        prompt,
+        null,
+        shotB64
+      );
+      if (!out.ok) return res.json({ ok: false, skipped: 'api_unavailable' });
+      const review = String(out.response?.text || '').replace(/[*_"`]/g, '').trim().slice(0, 180);
+      if (!review) return res.json({ ok: false, skipped: 'empty' });
+      const sawSelf = /\bis that me\b|\bthat'?s me\b|\bme\?!\b/i.test(review);
+      rememberReply(review);
+      res.json({ ok: true, review, sawSelf });
+    } catch {
+      res.json({ ok: false, skipped: 'error' });
+    }
+  });
+
   const _sttModelCooldown = new Map();
   let _lastGoodSttModel = null;
 
@@ -2156,24 +2195,40 @@ try {
       } catch {
         return resolve(false);
       }
+      // 2-pass rejection gate:
+      // Pass 1 (DictationGrammar) rejects normal YouTube/room English speech (ZERO false wakes!).
+      // Pass 2 (chibi_wake) checks strictly for "Chibi" / "Hey Chibi" with high confidence >= 0.78!
       const psScript = [
         'Add-Type -AssemblyName System.Speech',
         '$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()',
         'if ($recs.Count -eq 0) { Write-Output "NONE"; exit 0 }',
-        '$eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
+        `$wf = '${tmpWav.replace(/'/g, "''")}'`,
+        '$eng1 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
+        '$dg = New-Object System.Speech.Recognition.DictationGrammar',
+        '$eng1.LoadGrammar($dg)',
+        '$eng1.SetInputToWaveFile($wf)',
+        '$rd = $eng1.Recognize()',
+        '$eng1.Dispose()',
+        'if ($rd) {',
+        '  $t = $rd.Text.Trim()',
+        '  if ($t -match "(?i)\\b(chibi|chiby|chibby|chibbi|cheebi|shibi)\\b") { Write-Output ("MATCH_DICT:" + $t); exit 0 }',
+        '  $wc = ($t -split "\\s+").Count',
+        '  if ($wc -ge 2 -or $rd.Confidence -ge 0.72) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }',
+        '}',
+        '$eng2 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
         '$choices = New-Object System.Speech.Recognition.Choices @("Chibi","Hey Chibi","Hi Chibi","OK Chibi","Chibi Chibi")',
         '$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices)',
         '$gb.Culture = $recs[0].Culture',
-        '$eng.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb)))',
-        `$eng.SetInputToWaveFile('${tmpWav.replace(/'/g, "''")}')`,
-        '$r = $eng.Recognize()',
-        '$eng.Dispose()',
-        'if ($r -and $r.Confidence -ge 0.62) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }'
+        '$eng2.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb)))',
+        '$eng2.SetInputToWaveFile($wf)',
+        '$r = $eng2.Recognize()',
+        '$eng2.Dispose()',
+        'if ($r -and $r.Confidence -ge 0.78) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }'
       ].join('; ');
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true, timeout: 4500 }, (_err, stdout) => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true, timeout: 5000 }, (_err, stdout) => {
         try { fs.unlinkSync(tmpWav); } catch {}
         const out = String(stdout || '').trim();
-        resolve(out.startsWith('MATCH:'));
+        resolve(out.startsWith('MATCH:') || out.startsWith('MATCH_DICT:'));
       });
     });
   }
@@ -2187,6 +2242,23 @@ try {
       || Boolean(pendingMediaAsk && Date.now() <= pendingMediaAsk.expiresAt);
     if (!audioBase64 || audioBase64.length < 200) {
       return res.json({ ok: true, empty: true, transcript: '' });
+    }
+    // FREE offline gate FIRST when not in a follow-up window:
+    // Rejects YouTube/room chatter with ZERO Gemini API quota burned and ZERO false "you said something?" popups!
+    if (!followUpActive) {
+      const wokeOffline = await runOfflineWakeCheck(audioBase64);
+      if (!wokeOffline) {
+        return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: '' });
+      }
+      if (audioBase64.length < 110000) {
+        pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
+        return res.json({
+          ok: true, wakeOnly: true, transcript: 'Chibi',
+          reply: pickFresh('wake', WAKE_ONLY_LINES),
+          emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
+          followUpSeconds: 10, speak: readState().voiceEnabled, actions: []
+        });
+      }
     }
     const apiKey = getGeminiApiKey();
     if (!apiKey) return res.status(400).json({ ok: false, error: 'Add a Gemini API key in Settings first!' });
