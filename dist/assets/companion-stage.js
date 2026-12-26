@@ -146,19 +146,20 @@ function build3DChair() {
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.055, 16), darkMetalMat); hub.position.y = 0.075; group.add(hub);
   for (let i = 0; i < 5; i++) {
     const arm = new THREE.Group(); arm.rotation.y = (i / 5) * Math.PI * 2 + 0.3;
-    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.026, 0.26), darkMetalMat); sp.position.set(0, 0.062, 0.13); sp.rotation.x = 0.09; arm.add(sp);
-    const pn = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 10), chromeMat); pn.position.set(0, 0.038, 0.245); arm.add(pn);
-    const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.026, 14), shellMat); wh.rotation.z = Math.PI / 2; wh.position.set(0, 0.026, 0.245); arm.add(wh);
+    const sp = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.026, 0.24), darkMetalMat); sp.position.set(0, 0.062, 0.12); sp.rotation.x = 0.09; arm.add(sp);
+    const pn = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.03, 10), chromeMat); pn.position.set(0, 0.038, 0.225); arm.add(pn);
+    const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.026, 14), shellMat); wh.rotation.z = Math.PI / 2; wh.position.set(0, 0.026, 0.225); arm.add(wh);
     group.add(arm);
   }
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.19, 16), chromeMat); stem.position.y = 0.175; group.add(stem);
-  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.032, 0.22), darkMetalMat); plate.position.set(0, 0.26, 0); group.add(plate);
-  const seatGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.46, 0.41, 0.08), { depth: 0.06, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.026, bevelThickness: 0.022 }); seatGeo.rotateX(Math.PI / 2);
-  const seat = new THREE.Mesh(seatGeo, cushionMat); seat.position.set(0, 0.315, 0.03); group.add(seat);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.18, 16), chromeMat); stem.position.y = 0.17; group.add(stem);
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.030, 0.18), darkMetalMat); plate.position.set(0, 0.248, -0.01); group.add(plate);
+  // Compact chibi-proportioned seat (top at y=0.322, front edge at chair-local z=+0.177) so knees clear cleanly!
+  const seatGeo = new THREE.ExtrudeGeometry(roundedRectShape(0.42, 0.28, 0.07), { depth: 0.052, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.022, bevelThickness: 0.020 }); seatGeo.rotateX(Math.PI / 2);
+  const seat = new THREE.Mesh(seatGeo, cushionMat); seat.position.set(0, 0.302, 0.015); group.add(seat);
   for (const sx of [-1, 1]) {
-    const sb = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.28, 6, 12), bolsterMat); sb.rotation.x = Math.PI / 2; sb.position.set(sx * 0.21, 0.325, 0.025); group.add(sb);
+    const sb = new THREE.Mesh(new THREE.CapsuleGeometry(0.032, 0.20, 6, 12), bolsterMat); sb.rotation.x = Math.PI / 2; sb.position.set(sx * 0.20, 0.312, 0.015); group.add(sb);
   }
-  const back = new THREE.Group(); back.position.set(0, 0.30, -0.175); back.rotation.x = -0.16; group.add(back);
+  const back = new THREE.Group(); back.position.set(0, 0.295, -0.145); back.rotation.x = -0.18; group.add(back);
   const bs = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.44, 0.62, 0.10), { depth: 0.045, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.022, bevelThickness: 0.022 }), shellMat); bs.position.set(0, 0.34, -0.025); back.add(bs);
   const bp = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.35, 0.52, 0.075), { depth: 0.035, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.018, bevelThickness: 0.018 }), cushionMat); bp.position.set(0, 0.33, 0.018); back.add(bp);
   for (const sx of [-1, 1]) {
@@ -167,11 +168,11 @@ function build3DChair() {
   }
   const pl = new THREE.Mesh(new THREE.ExtrudeGeometry(roundedRectShape(0.24, 0.11, 0.045), { depth: 0.035, bevelEnabled: true, bevelSegments: 4, steps: 1, bevelSize: 0.018, bevelThickness: 0.018 }), pillowMat); pl.position.set(0, 0.56, 0.055); back.add(pl);
   for (const sx of [-1, 1]) {
-    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.19, 10), darkMetalMat); post.position.set(sx * 0.255, 0.36, 0.02); group.add(post);
-    const pg = new THREE.ExtrudeGeometry(roundedRectShape(0.068, 0.24, 0.024), { depth: 0.02, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.01, bevelThickness: 0.01 }); pg.rotateX(Math.PI / 2);
-    const pad = new THREE.Mesh(pg, bolsterMat); pad.position.set(sx * 0.255, 0.465, 0.045); group.add(pad);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.18, 10), darkMetalMat); post.position.set(sx * 0.25, 0.36, 0.015); group.add(post);
+    const pg = new THREE.ExtrudeGeometry(roundedRectShape(0.066, 0.21, 0.024), { depth: 0.02, bevelEnabled: true, bevelSegments: 3, steps: 1, bevelSize: 0.01, bevelThickness: 0.01 }); pg.rotateX(Math.PI / 2);
+    const pad = new THREE.Mesh(pg, bolsterMat); pad.position.set(sx * 0.25, 0.455, 0.035); group.add(pad);
   }
-  group.position.set(0, 0, -0.06); group.rotation.y = 0.32;
+  group.position.set(0, 0, -0.065); group.rotation.y = 0.32;
   group.userData = { ledMat };
   return group;
 }
@@ -263,7 +264,7 @@ function build3DPopcorn() {
 }
 
 const chair3D = build3DChair(); stageGroup.add(chair3D);
-const popcorn3D = build3DPopcorn(); popcorn3D.position.set(0.28, 0.45, 0.12); chair3D.add(popcorn3D);
+const popcorn3D = build3DPopcorn(); popcorn3D.position.set(0.255, 0.465, 0.04); chair3D.add(popcorn3D);
 const book3D = build3DBook();
 const keyboard3D = build3DKeyboard();
 const portal3D = build3DPortal();
@@ -2739,9 +2740,19 @@ function animate(nowMs) {
   // Apply exact base leg/hip posture FIRST so secondary actions (read_book, typing, wave) stay locked cleanly!
   const applyPostureBase = () => {
     if (state.posture === 'chair') {
-      rootYaw = MODEL_YAW_OFFSET + 0.30; rootY = 0.148; rootZ = 0.088;
-      lulX = -1.46; rulX = -1.46;
-      lllX = 1.44 + Math.sin(tClock * 2.1) * 0.08; rllX = 1.44 - Math.sin(tClock * 2.1) * 0.08;
+      // Exact chair-frame alignment (chair3D at z=-0.065, yaw=0.32; seat top y=0.322, front edge local z=+0.177)
+      // At d=0.125, hips rest squarely on cushion (+0.053 clearance) and knees reach local z=+0.215 (+0.038 in front of rim!).
+      const chairYaw = 0.32;
+      const d = 0.125;
+      rootYaw = MODEL_YAW_OFFSET + chairYaw;
+      rootX = Math.sin(chairYaw) * d;
+      rootZ = -0.065 + Math.cos(chairYaw) * d;
+      rootY = 0.195;
+      hipsX = -0.08;
+      lulX = -1.52; rulX = -1.52;
+      lulZ = -0.08; rulZ = 0.08;
+      lllX = 1.38 + Math.sin(tClock * 2.1) * 0.07; rllX = 1.38 - Math.sin(tClock * 2.1) * 0.07;
+      lfX = 0.10 + Math.sin(tClock * 2.1) * 0.09; rfX = 0.10 - Math.sin(tClock * 2.1) * 0.09;
     } else if (state.posture === 'taskbar_sit') {
       // Cute legs-out sit directly ON TOP of the taskbar line (clearance kept at all scales 0.48x..1.00x!)
       rootYaw = MODEL_YAW_OFFSET + 0.26; rootY = -0.068; rootZ = 0.04;
@@ -2850,7 +2861,7 @@ function animate(nowMs) {
         // Excited forward lean on dramatic video moments!
         spineX = 0.12; chestX = 0.08; headX = -0.06; headY = Math.sin(tClock * 3.5) * 0.08;
         laX = -0.72; raX = -0.72; laZ = -0.40; raZ = 0.40; lfaX = -0.85; rfaX = -0.85;
-        lllX = 1.32 + Math.sin(tClock * 9) * 0.18; rllX = 1.32 - Math.sin(tClock * 9) * 0.18;
+        lllX = 1.24 + Math.sin(tClock * 9) * 0.14; rllX = 1.24 - Math.sin(tClock * 9) * 0.14;
       } else {
         spineX = (state.mediaKind === 'video' && vidEnergy < 0.14 ? -0.12 : -0.05) + breath * 0.016;
         spineZ = Math.sin(tClock * 0.7) * 0.028;

@@ -1808,7 +1808,9 @@ try {
   const MUSIC_APP_RE = /spotify|apple\s*music|music\.youtube|youtubemusic|amazon\s*music|deezer|tidal|soundcloud|jiosaavn|saavn|gaana|wynk|aimp|foobar|winamp|groove|musicbee|zune/i;
   const VIDEO_APP_RE = /netflix|prime\s*video|hotstar|jiohotstar|disney|vlc|mpv|mpc-hc|mpc-be|plex|crunchyroll|potplayer|kmplayer|movies|media\s*player|kodi|stremio/i;
   const MUSIC_CHANNEL_RE = /(?:^|\s)(?:vevo|t[\s\-]?series|universal\s+music|sony\s+music|saregama|zee\s+music|tips\s+official|yrf|speed\s+records|desi\s+melodies|white\s+hill\s+music|records|music\s+india|music\s+label|monstercat|ncs|nocopyrightsounds|lofi\s+girl|chilledcow|colors\s+studios|coke\s+studio)\b|-\s*topic$/i;
-  const STRONG_MUSIC_RE = /\b(official\s+music\s+video|official\s+audio|official\s+lyric(?:al|\s+video)?|lyric(?:al|\s+video)?|lyrics\s+video|full\s+song|video\s+song|audio\s+song|music\s+video|dance\s+version|karaoke|remix|slowed\s*\+?\s*reverb|mashup|cover\s+song|original\s+soundtrack|\bost\b|\bbgm\b|feat\.|ft\.|full\s+album|jukebox|lo[\s\-]?fi\s+(?:beats?|hip[\s\-]?hop|mix|playlist|radio)|phonk\s+mix|dj\s+mix|punjabi\s+song|hindi\s+song|english\s+song|bhangra\s+song)\b/i;
+  const STRONG_MUSIC_RE = /\b(official\s+music\s+video|official\s+audio|official\s+lyric(?:al|\s+video)?|lyric(?:al|\s+video)?|lyrics\s+video|full\s+song|video\s+song|full\s+video\s+song|audio\s+song|music\s+video|film\s+version|movie\s+version|song\s+version|dance\s+version|unplugged|reprise|acoustic\s+version|karaoke|remix|slowed\s*\+?\s*reverb|mashup|cover\s+song|original\s+soundtrack|\bost\b|\bbgm\b|feat\.|ft\.|full\s+album|jukebox|lo[\s\-]?fi\s+(?:beats?|hip[\s\-]?hop|mix|playlist|radio)|phonk\s+mix|dj\s+mix|punjabi\s+song|hindi\s+song|english\s+song|bhangra\s+song)\b/i;
+  const STRONG_MUSIC_ARTIST_RE = /\b(b\s*praak|jaani|pritam|arijit\s+singh|shreya\s+ghoshal|a\.?\s*r\.?\s*rahman|anirudh|diljit|honey\s+singh|badshah|atif\s+aslam|vishal[\s\-]?shekhar|sunidhi\s+chauhan|neha\s+kakkar|sonu\s+nigam|jubin\s+nautiyal|karan\s+aujla|ap\s+dhillon|sidhu\s+moosewala|shubh|alan\s+walker|taylor\s+swift|the\s+weeknd|bts|blackpink|eminem|drake|kendrick\s+lamar|bruno\s+mars|ed\s+sheeran)\b/i;
+  const MUSIC_CHANNEL_VIDEO_OVERRIDE_RE = /\b(trailer|teaser|glimpse|promo|behind\s+the\s+scenes|\bbts\b|making\s+of|interview|reaction|reacting|dialogue|movie\s+scene|full\s+movie|comedy\s+scene|announcement|press\s+meet|launch\s+event|podcast|documentary|review|explained|tutorial)\b/i;
   const VIDEO_CUE_RE = /\b(trained|training|coding|code|coded|programming|developer|software|python|javascript|typescript|rust|c\+\+|java\b|html|css|react|node\.?js|ai\b|llm|gpt|gemini|machine\s+learning|neural\s+network|algorithm|database|tutorial|explained|documentary|vlog|podcast|interview|review|unboxing|reaction|reacting|gameplay|playthrough|walkthrough|speedrun|highlights?|livestream|stream|news|lecture|course|lesson|crash\s+course|guide|essay|breakdown|analysis|storytime|movie|film|trailer|teaser|episode|ep\.?\s*\d+|part\s*\d+|day\s*\d+|how\s+(?:i|to|we)|i\s+(?:built|made|tried|trained|bought|tested|spent|quit|survived|coded|hacked|fixed|created|turned)|why\s+|what\s+if|challenge|experiment|diy|recipe|cooking|workout|comedy|stand[\s\-]?up|prank|tech|benchmark|comparison|vs\.?|shorts?|compilation|funny\s+moments|fails?|tips|tricks)\b/i;
 
   const DANCE_STYLES = ['pop_groove', 'bounce_hiphop', 'edm_hype', 'lofi_sway', 'rock_headbang', 'disco_twirl', 'desi_bhangra', 'kpop_sharp'];
@@ -1973,11 +1975,19 @@ try {
         kind = 'video';
       } else {
         // Browser or generic player: NEVER guess music from raw bass/voice tone!
-        const hasVideoCue = VIDEO_CUE_RE.test(title);
-        const hasStrongMusic = (STRONG_MUSIC_RE.test(label) || MUSIC_CHANNEL_RE.test(artist)) && !hasVideoCue;
+        // Strip song-version parentheticals like "(Film Version)" / "(From the Movie ...)" before checking VIDEO_CUE_RE!
+        const cleanTitleForVideo = title
+          .replace(/\(\s*(?:film|movie|song|audio|music|acoustic|unplugged|reprise|lyrical|lyric|slowed|reverb|extended|official)[^)]*\)/gi, ' ')
+          .replace(/\[\s*(?:film|movie|song|audio|music|acoustic|unplugged|reprise|lyrical|lyric|slowed|reverb|extended|official)[^\]]*\]/gi, ' ')
+          .replace(/\(\s*from\s+[^)]+\)/gi, ' ');
+        const isChannelVideo = MUSIC_CHANNEL_VIDEO_OVERRIDE_RE.test(title);
+        const hasVideoCue = VIDEO_CUE_RE.test(cleanTitleForVideo);
+        const hasStrongMusic =
+          (!isChannelVideo && (MUSIC_CHANNEL_RE.test(artist) || STRONG_MUSIC_RE.test(label))) ||
+          (!isChannelVideo && !hasVideoCue && STRONG_MUSIC_ARTIST_RE.test(label));
         if (hasStrongMusic) {
           kind = 'music';
-        } else if (hasVideoCue) {
+        } else if (hasVideoCue || isChannelVideo) {
           // Obvious normal video (trailers, coding/LLM videos, tutorials, gameplay, movies, podcasts, vlogs):
           // Treat straight as video — no dancing and no unnecessary popup!
           kind = 'video';
