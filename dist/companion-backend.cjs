@@ -697,6 +697,7 @@ function registerCompanionRoutes(app, deps) {
     scale: 0.72,
     roamEnabled: true,
     autoMovieChair: true,
+    autoMediaReact: true,
     autoClimb: true,
     pauseInFullscreen: true,
     alwaysOnTop: true,
@@ -876,7 +877,7 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'typeWithUser', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'typeWithUser', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
@@ -1623,6 +1624,243 @@ function registerCompanionRoutes(app, deps) {
       speak: readState().voiceEnabled, actions
     };
   }
+
+  // --- Real-Time Windows Media (GSMTC) + WASAPI Loopback Beat/FFT Monitor ---
+  const { spawn } = require('node:child_process');
+  const GSMTC_PS = String.raw`
+try {
+  Add-Type -AssemblyName System.Runtime.WindowsRuntime
+  $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+  $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation` + '`' + String.raw`1' })[0]
+  Function Await($op, $t) { $m = $asTask.MakeGenericMethod($t); $task = $m.Invoke($null, @($op)); $task.Wait(-1) | Out-Null; $task.Result }
+  $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+  $cur = $mgr.GetCurrentSession()
+  if (-not $cur) {
+    @{ ok = $true; hasSession = $false } | ConvertTo-Json -Compress
+    exit 0
+  }
+  $info = $cur.GetPlaybackInfo()
+  $props = Await ($cur.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+  @{
+    ok = $true
+    hasSession = $true
+    app = [string]$cur.SourceAppUserModelId
+    status = [string]$info.PlaybackStatus
+    playbackType = [string]$info.PlaybackType
+    title = [string]$props.Title
+    artist = [string]$props.Artist
+  } | ConvertTo-Json -Compress
+} catch {
+  @{ ok = $false; hasSession = $false; error = $_.Exception.Message } | ConvertTo-Json -Compress
+}
+`;
+
+  const MUSIC_APP_RE = /spotify|apple\s*music|music\.youtube|youtubemusic|amazon\s*music|deezer|tidal|soundcloud|jiosaavn|saavn|gaana|wynk|aimp|foobar|winamp|groove|musicbee|zune/i;
+  const VIDEO_APP_RE = /netflix|prime\s*video|hotstar|jiohotstar|disney|vlc|mpv|mpc-hc|mpc-be|plex|crunchyroll|potplayer|kmplayer|movies|media\s*player|kodi|stremio/i;
+  const MUSIC_CUE_RE = /\b(official\s+(?:music\s+)?video|official\s+audio|lyric(?:s|\s+video)?|ft\.?|feat\.?|remix|slowed|reverb|lo[\s\-]?fi|beats?|instrumental|ost|soundtrack|bgm|song|mashup|cover|karaoke|phonk|trap|bhangra|punjabi|bollywood|k[\s\-]?pop|j[\s\-]?pop|music|audio|mv|single|album|full\s+song|video\s+song|dance\s+version|choreography|rap|hip[\s\-]?hop|dj\s+)\b/i;
+
+  const DANCE_STYLES = ['pop_groove', 'bounce_hiphop', 'edm_hype', 'lofi_sway', 'rock_headbang', 'disco_twirl', 'desi_bhangra', 'kpop_sharp'];
+  function pickDanceStyle(title, artist, audio, prevStyle = '') {
+    const label = `${title || ''} ${artist || ''}`.toLowerCase();
+    // 1. Strong genre/artist cues match the music naturally
+    if (/\b(punjabi|bhangra|dhol|diljit|honey\s+singh|badshah|karan\s+aujla|sidhu|moosewala|garba|nach|balle|daler|mika|guru\s+randhawa|ap\s+dhillon|shubh)\b/.test(label)) {
+      return /\b(slow|sad|lofi|lo-fi|unplugged|acoustic|reverb)\b/.test(label) ? 'lofi_sway' : 'desi_bhangra';
+    }
+    if (/\b(k[\s\-]?pop|bts|blackpink|newjeans|twice|stray\s+kids|aespa|ive|le\s+sserafim|seventeen|jungkook|yoasobi|j[\s\-]?pop|anime|opening|ending|vocaloid|miku|idol|ado)\b/.test(label)) {
+      return 'kpop_sharp';
+    }
+    if (/\b(rock|metal|punk|nirvana|linkin\s+park|metallica|ac\/?dc|queen|green\s+day|evanescence|slipknot|grunge|guitar|riff|foo\s+fighters|system\s+of\s+a\s+down|bon\s+jovi)\b/.test(label)) {
+      return 'rock_headbang';
+    }
+    if (/\b(disco|funk|boogie|daft\s+punk|michael\s+jackson|bruno\s+mars|bee\s+gees|earth\s+wind|retro|synthwave|80s|70s|groove|uptown)\b/.test(label)) {
+      return 'disco_twirl';
+    }
+    if (/\b(lo[\s\-]?fi|chill|study|rain|ambient|acoustic|piano|classical|sleep|sad|ballad|slowed|unplugged|soft|romantic|arijit|atif|ghazal|melody|peaceful|meditation)\b/.test(label)) {
+      return 'lofi_sway';
+    }
+    if (/\b(phonk|trap|drill|rap|hip[\s\-]?hop|eminem|drake|kendrick|travis\s+scott|kanye|21\s+savage|bass\s+boost|808|metro\s+boomin|future|weeknd|lil\s+|snoop|tupac|biggie|divine|raftaar|kr\$na)\b/.test(label)) {
+      return 'bounce_hiphop';
+    }
+    if (/\b(edm|house|techno|dubstep|dnb|drum\s+and\s+bass|trance|hardstyle|club|rave|electronic|alan\s+walker|marshmello|skrillex|calvin\s+harris|avicii|martin\s+garrix|dj\s+)\b/.test(label)) {
+      return 'edm_hype';
+    }
+    if (/\b(bollywood|hindi|song|pritam|shreya|neha\s+kakkar|sunidhi|vishal|shekhar|a\.?r\.?\s+rahman|tamasha|item)\b/.test(label)) {
+      return (audio?.bpm || 110) >= 112 ? 'desi_bhangra' : 'lofi_sway';
+    }
+
+    // 2. Real-time audio fingerprint classification (works even on untitled or browser streams!)
+    const bpm = Number(audio?.bpm) || 112;
+    const bass = Number(audio?.bass) || 0;
+    const mid = Number(audio?.mid) || 0;
+    const treb = Number(audio?.treble) || 0;
+    const energy = Number(audio?.energy) || 0;
+    if (energy < 0.16 || bpm <= 92) return 'lofi_sway';
+    if (bass > 0.42 && bass > mid * 1.25) return 'bounce_hiphop';
+    if (bpm >= 126 && energy >= 0.28) return 'edm_hype';
+    if (mid + treb > Math.max(0.2, bass * 1.85)) return 'rock_headbang';
+
+    // 3. Deterministic song hash picks a distinct groove for every song title so songs feel unique!
+    if (title || artist) {
+      let hash = 0;
+      for (let i = 0; i < label.length; i++) hash = ((hash << 5) - hash + label.charCodeAt(i)) | 0;
+      const pool = ['pop_groove', 'disco_twirl', 'kpop_sharp', 'bounce_hiphop', 'desi_bhangra', 'edm_hype'];
+      let chosen = pool[Math.abs(hash) % pool.length];
+      if (chosen === prevStyle) chosen = pool[(Math.abs(hash) + 1) % pool.length];
+      return chosen;
+    }
+    return DANCE_STYLES.find((s) => s !== prevStyle) || 'pop_groove';
+  }
+
+  let liveAudio = {
+    available: false, rms: 0, energy: 0, bass: 0, mid: 0, treble: 0, flux: 0,
+    beat: false, bpm: 112, active: false, beatSeq: 0, updatedAt: 0
+  };
+  let gsmtcState = { hasSession: false, app: '', status: 'None', playbackType: '', title: '', artist: '', updatedAt: 0 };
+  let gsmtcBusy = false;
+  let lastMediaKey = '';
+  let lastDanceStyle = '';
+  let audioProc = null;
+
+  function startAudioAnalyzer() {
+    const appRoot = process.env.MYRAA_APP_ROOT || path.resolve(__dirname, '..');
+    const exe = path.join(appRoot, 'bin', 'chibi-audio.exe');
+    if (!fs.existsSync(exe)) return;
+    try {
+      audioProc = spawn(exe, [], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      let buf = '';
+      audioProc.stdout.on('data', (chunk) => {
+        buf += chunk.toString('utf8');
+        let idx;
+        while ((idx = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 1);
+          if (!line.startsWith('{')) continue;
+          try {
+            const j = JSON.parse(line);
+            if (j.ready) { liveAudio.available = true; continue; }
+            if (typeof j.rms === 'number') {
+              liveAudio.available = true;
+              liveAudio.rms = j.rms;
+              liveAudio.energy = j.energy || 0;
+              liveAudio.bass = j.bass || 0;
+              liveAudio.mid = j.mid || 0;
+              liveAudio.treble = j.treble || 0;
+              liveAudio.flux = j.flux || 0;
+              liveAudio.beat = Boolean(j.beat);
+              liveAudio.bpm = j.bpm || liveAudio.bpm || 112;
+              liveAudio.active = Boolean(j.active);
+              if (j.beat) liveAudio.beatSeq = (liveAudio.beatSeq + 1) >>> 0;
+              liveAudio.updatedAt = Date.now();
+            }
+          } catch {}
+        }
+      });
+      audioProc.on('exit', () => { audioProc = null; });
+      audioProc.on('error', () => { audioProc = null; });
+      process.once('exit', () => { try { audioProc?.kill(); } catch {} });
+    } catch { audioProc = null; }
+  }
+  startAudioAnalyzer();
+
+  function pollGsmtc() {
+    if (gsmtcBusy) return;
+    gsmtcBusy = true;
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', GSMTC_PS],
+      { windowsHide: true, timeout: 4500, maxBuffer: 256 * 1024 },
+      (err, stdout) => {
+        gsmtcBusy = false;
+        if (err) return;
+        try {
+          const d = JSON.parse(String(stdout || '').trim());
+          if (d?.ok) {
+            gsmtcState = {
+              hasSession: Boolean(d.hasSession),
+              app: String(d.app || ''),
+              status: String(d.status || 'None'),
+              playbackType: String(d.playbackType || ''),
+              title: String(d.title || '').trim(),
+              artist: String(d.artist || '').trim(),
+              updatedAt: Date.now()
+            };
+          }
+        } catch {}
+      }
+    );
+  }
+  pollGsmtc();
+  setInterval(pollGsmtc, 2200).unref?.();
+
+  function classifyMediaNow() {
+    const enabled = readState().autoMediaReact !== false;
+    if (!enabled) return { ok: true, enabled: false, kind: 'none', danceStyle: '', audio: liveAudio };
+
+    const freshAudio = Date.now() - liveAudio.updatedAt < 1500;
+    const audioActive = freshAudio && liveAudio.active;
+    const s = gsmtcState;
+    const playing = s.hasSession && /playing/i.test(s.status);
+    const label = `${s.title} ${s.artist} ${s.app}`;
+    let kind = 'none';
+
+    if (playing) {
+      if (s.playbackType === 'Music' || MUSIC_APP_RE.test(s.app)) {
+        kind = 'music';
+      } else if (VIDEO_APP_RE.test(s.app) || VIDEO_APP_RE.test(label)) {
+        kind = MUSIC_CUE_RE.test(label) ? 'music' : 'video';
+      } else if (MUSIC_CUE_RE.test(label)) {
+        kind = 'music';
+      } else if (s.playbackType === 'Video') {
+        kind = 'video';
+      } else if (audioActive) {
+        // Browser media with no strong label: check bass/rhythm energy
+        kind = (liveAudio.bass > 0.22 && liveAudio.energy > 0.16) ? 'music' : 'video';
+      }
+    } else if (audioActive && !s.hasSession) {
+      // No GSMTC session exposed (e.g., standalone web audio/local player) — react gently to real live beats!
+      if (liveAudio.bass > 0.26 && liveAudio.energy > 0.20) kind = 'music';
+    }
+
+    const mediaKey = `${kind}|${s.app}|${s.title}|${s.artist}`;
+    let danceStyle = '';
+    if (kind === 'music') {
+      if (mediaKey !== lastMediaKey || !lastDanceStyle) {
+        lastDanceStyle = pickDanceStyle(s.title, s.artist, liveAudio, lastDanceStyle);
+        lastMediaKey = mediaKey;
+      }
+      danceStyle = lastDanceStyle;
+    } else {
+      lastMediaKey = mediaKey;
+    }
+
+    return {
+      ok: true,
+      enabled: true,
+      kind,
+      playbackStatus: s.status,
+      app: s.app,
+      title: s.title,
+      artist: s.artist,
+      danceStyle,
+      mediaKey,
+      audio: {
+        available: liveAudio.available,
+        active: audioActive,
+        rms: liveAudio.rms,
+        energy: liveAudio.energy,
+        bass: liveAudio.bass,
+        mid: liveAudio.mid,
+        treble: liveAudio.treble,
+        beat: liveAudio.beat,
+        beatSeq: liveAudio.beatSeq,
+        bpm: liveAudio.bpm
+      }
+    };
+  }
+
+  app.get('/api/companion/media', (_req, res) => {
+    res.json(classifyMediaNow());
+  });
 
   app.post('/api/companion/hear', async (req, res) => {
     const audioBase64 = String(req.body?.audio || '').trim();

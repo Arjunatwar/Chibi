@@ -198,6 +198,13 @@
             </div>
             <div class="row">
               <div>
+                <div class="row-label">React to Music &amp; Videos</div>
+                <div class="row-desc">Dances to the real beat and style of music; watches videos with you.</div>
+              </div>
+              <label class="switch"><input id="autoMediaReact" type="checkbox" /><span class="slider"></span></label>
+            </div>
+            <div class="row">
+              <div>
                 <div class="row-label">Auto Movie Chair</div>
                 <div class="row-desc">Pulls out her chair when a windowed video player is active.</div>
               </div>
@@ -290,7 +297,7 @@
         return res.json();
       }
 
-      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'typeWithUser', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'directTextSend', 'locationEnabled'];
+      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'typeWithUser', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'directTextSend', 'locationEnabled'];
 
       async function loadConfig() {
         try {

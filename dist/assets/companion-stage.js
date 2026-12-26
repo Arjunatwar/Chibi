@@ -472,6 +472,7 @@ const state = {
 
   // Settings synced with Settings window
   autoMovieChair: true,
+  autoMediaReact: true,
   autoClimb: true,
   pauseInFullscreen: true,
   alwaysOnTop: true,
@@ -506,6 +507,21 @@ const state = {
   stayInCenter: false,
 
   movieMode: false, movieTitle: '',
+  mediaKind: 'none',       // 'none' | 'music' | 'video'
+  mediaKey: '',
+  mediaTitle: '',
+  mediaArtist: '',
+  danceStyle: 'pop_groove',
+  mediaAudio: { active: false, rms: 0, energy: 0, bass: 0, mid: 0, treble: 0, bpm: 112, beatSeq: 0 },
+  lastBeatSeq: 0,
+  beatPulse: 0,
+  beatCount: 0,
+  beatPhase: 0,
+  lastMediaPollAt: 0,
+  lastMediaBubbleKey: '',
+  lastVideoReactAt: 0,
+  videoSpikeUntil: 0,
+  mediaTestOverride: null, // optional test hook for visual verification
   followUpUntil: 0,
   menuOpen: false, chatOpen: false,
   idleNextAt: performance.now() + 7500,
@@ -1025,6 +1041,7 @@ async function syncSettings() {
     if (!json?.ok || !st) return;
     if (Number.isFinite(Number(st.scale)) && Math.abs(st.scale - state.scale) > 0.01) setScale(st.scale, false);
     if (typeof st.autoMovieChair === 'boolean') state.autoMovieChair = st.autoMovieChair;
+    if (typeof st.autoMediaReact === 'boolean') state.autoMediaReact = st.autoMediaReact;
     if (typeof st.autoClimb === 'boolean') state.autoClimb = st.autoClimb;
     if (typeof st.typeWithUser === 'boolean') state.typeWithUser = st.typeWithUser;
     if (typeof st.cursorReact === 'boolean') state.cursorReact = st.cursorReact;
@@ -1519,7 +1536,7 @@ document.addEventListener('pointerdown', (e) => { if (state.menuOpen && !menuEl.
 const IDLE_MOODS = ['neutral', 'curious', 'bored', 'sleepy', 'pouty', 'focused', 'playful'];
 function pickAutonomousActivity(now) {
   // NEVER interfere if any non-resting animation, transition, drag, chat, menu, or typing is active!
-  if (state.paused || state.isDragging || state.chatOpen || state.menuOpen || state.animPriority > PRIO.REST) {
+  if (state.paused || state.isDragging || state.chatOpen || state.menuOpen || state.animPriority > PRIO.REST || state.mediaKind === 'music') {
     state.idleNextAt = now + 8000;
     return;
   }
@@ -1598,7 +1615,103 @@ function pickAutonomousActivity(now) {
   state.idleNextAt = now + 15000;
 }
 
-// --- 20-Bone Smooth Animation + Cursor Head Tracking ---
+// --- Real-Time Music & Video Reaction Engine ---
+const STYLE_INTRO_LINES = {
+  bounce_hiphop: ['Heavy bass! Dropping into a groove~', 'Ooh, bass hit! Let me bounce!'],
+  pop_groove: ['Catchy beat! Dancing along~', 'Ooh, love this rhythm!'],
+  edm_hype: ['Drop incoming! Hype dance mode!', 'Fast beat! Jumping to this one!'],
+  lofi_sway: ['Chill vibes… swaying softly~', 'Cozy beat, just vibing along.'],
+  rock_headbang: ['Whoa, guitars! Headbang time!', 'Rocking out to this track!'],
+  disco_twirl: ['Funky groove! Twirl time~', 'Ooh, disco mood!'],
+  desi_bhangra: ['Balle balle! Beat hits hard~', 'Dhol vibes! Let’s dance!'],
+  kpop_sharp: ['Sharp beat! Dance break time~', 'Ooh, fun choreography vibes!']
+};
+const VIDEO_REACT_LINES = [
+  'Ooh! That part was intense!',
+  'Whoa, did you hear that?!',
+  'Getting invested in this video~',
+  'Nice scene! Watching closely.'
+];
+
+async function pollMedia() {
+  if (state.paused || !state.autoMediaReact) {
+    if (!state.autoMediaReact && state.mediaKind !== 'none') {
+      state.mediaKind = 'none';
+      if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+    }
+    return;
+  }
+  if (state.mediaTestOverride) {
+    const ov = state.mediaTestOverride;
+    state.mediaKind = ov.kind;
+    state.danceStyle = ov.style || 'pop_groove';
+    state.mediaAudio = { active: true, rms: 0.25, energy: ov.energy ?? 0.65, bass: ov.bass ?? 0.65, mid: ov.mid ?? 0.55, treble: ov.treble ?? 0.50, bpm: ov.bpm ?? 120, beatSeq: state.lastBeatSeq };
+    return;
+  }
+  try {
+    const m = await (await fetch(`${API_BASE}/api/companion/media`)).json();
+    if (!m?.ok) return;
+    const prevKind = state.mediaKind;
+    const prevKey = state.mediaKey;
+    state.mediaKind = m.kind || 'none';
+    state.mediaKey = m.mediaKey || '';
+    state.mediaTitle = m.title || '';
+    state.mediaArtist = m.artist || '';
+    if (m.danceStyle) state.danceStyle = m.danceStyle;
+    if (m.audio) {
+      state.mediaAudio = m.audio;
+      if (m.audio.beatSeq !== state.lastBeatSeq) {
+        state.lastBeatSeq = m.audio.beatSeq;
+        state.beatPulse = 1.0;
+        state.beatCount += 1;
+        if (state.mediaKind === 'video' && (m.audio.energy || 0) > 0.52) {
+          state.videoSpikeUntil = performance.now() + 900;
+          if (performance.now() - state.lastVideoReactAt > 55000 && state.animPriority <= PRIO.AUTO) {
+            state.lastVideoReactAt = performance.now();
+            setMood('excited', 8000);
+            showBubble(pick(VIDEO_REACT_LINES), 'excited', '👀', 2800);
+          }
+        }
+      }
+    }
+
+    // Track change or music start -> announce & dance to THIS song's style!
+    if (state.mediaKind === 'music') {
+      if (state.posture === 'chair' && state.animPriority <= PRIO.AUTO) {
+        standUp(true, PRIO.AUTO);
+      }
+      if (state.mediaKey !== state.lastMediaBubbleKey) {
+        state.lastMediaBubbleKey = state.mediaKey;
+        state.beatCount = 0;
+        const lines = STYLE_INTRO_LINES[state.danceStyle] || STYLE_INTRO_LINES.pop_groove;
+        setMood('excited', 30000);
+        showBubble(pick(lines), 'happy', '🎶', 3200);
+        spawnParticles(['🎶', '✨'], 3);
+      }
+      if (state.posture === 'floor' && !state.isDragging && !state.iconTask && !state.cornerMove && state.animPriority <= PRIO.AUTO) {
+        if (state.anim !== 'dance_music') startAnim('dance_music', 0, PRIO.AUTO, true);
+      }
+    } else if (state.mediaKind === 'video') {
+      if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && state.posture === 'floor' && state.animPriority <= PRIO.AUTO && !state.isDragging) {
+        sitChair(false, true, 0, PRIO.AUTO);
+      }
+      state.movieMode = true;
+    } else {
+      if (state.anim === 'dance_music') {
+        startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      }
+      if (prevKind === 'video' && !MOVIE_RE.test(state.movieTitle || '') && state.posture === 'chair' && state.anim === 'sit_chair') {
+        standUp(true, PRIO.AUTO);
+      }
+      if (prevKind === 'video' && !MOVIE_RE.test(state.movieTitle || '')) state.movieMode = false;
+    }
+  } catch {}
+}
+
+// --- 20-Bone Smooth Animation + Full 3-Axis Human Flexibility + Spring Pigtails ---
+const pigtailSpring = { lx: 0, lxv: 0, lz: 0, lzv: 0, rx: 0, rxv: 0, rz: 0, rzv: 0 };
+let prevHeadVel = { x: 0, y: 0, lastY: 0, lastRootY: 0 };
 function setBone(name, rx, ry, rz, lambda, dt) {
   const b = bonesByName[name]; if (!b) return;
   const ov = toyOverrides[name];
@@ -1617,7 +1730,11 @@ function animate(nowMs) {
 
   if (nowMs - state.lastWinPollAt > 300) { state.lastWinPollAt = nowMs; void pollWindows(); }
   if (nowMs - state.lastTelemAt > 70) { state.lastTelemAt = nowMs; void pollTelemetry(); }
+  if (nowMs - state.lastMediaPollAt > 180) { state.lastMediaPollAt = nowMs; void pollMedia(); }
   if (nowMs - state.lastStateSyncAt > 4500) { state.lastStateSyncAt = nowMs; void syncSettings(); }
+  state.beatPulse = damp(state.beatPulse, 0, 9.5, dt);
+  const liveBpm = clamp(Number(state.mediaAudio?.bpm) || 112, 68, 178);
+  state.beatPhase = (state.beatPhase + dt * (liveBpm / 60) * Math.PI * 2) % (Math.PI * 2048);
   if (nowMs - state.lastBodyReportAt > 1500) {
     state.lastBodyReportAt = nowMs;
     const cxNorm = (state.winX + WIN_W / 2 - state.screen.x) / Math.max(1, state.screen.w);
@@ -1944,11 +2061,16 @@ function animate(nowMs) {
   const breath = Math.sin(tClock * (state.mood === 'sleepy' ? 1.4 : 2.3));
   state.dragVelX = damp(state.dragVelX, 0, 8, dt);
 
-  let rootY = 0, rootZ = 0, rootYaw = MODEL_YAW_OFFSET + state.facingYaw, rootTiltZ = 0;
-  let hipsX = 0, hipsY = 0, hipsZ = 0, spineX = 0, chestX = 0, neckX = 0, neckZ = 0, headX = 0, headY = 0, headZ = 0;
-  let laX = 0, laY = 0, laZ = -0.14, lfaX = -0.20, lfaZ = 0, lhX = 0, lhZ = 0;
-  let raX = 0, raY = 0, raZ = 0.14, rfaX = -0.20, rfaZ = 0, rhX = 0, rhZ = 0;
-  let lulX = 0, rulX = 0, lllX = 0, rllX = 0, lfX = 0, rfX = 0;
+  let rootY = 0, rootZ = 0, rootYaw = MODEL_YAW_OFFSET + state.facingYaw, rootTiltZ = 0, rootTiltX = 0;
+  let hipsX = 0, hipsY = 0, hipsZ = 0;
+  let spineX = 0, spineY = 0, spineZ = 0;
+  let chestX = 0, chestY = 0, chestZ = 0;
+  let neckX = 0, neckY = 0, neckZ = 0;
+  let headX = 0, headY = 0, headZ = 0;
+  let laX = 0, laY = 0, laZ = -0.14, lfaX = -0.20, lfaY = 0, lfaZ = 0, lhX = 0, lhY = 0, lhZ = 0;
+  let raX = 0, raY = 0, raZ = 0.14, rfaX = -0.20, rfaY = 0, rfaZ = 0, rhX = 0, rhY = 0, rhZ = 0;
+  let lulX = 0, lulY = 0, lulZ = 0, lllX = 0, lllY = 0, lllZ = 0, lfX = 0, lfY = 0, lfZ = 0;
+  let rulX = 0, rulY = 0, rulZ = 0, rllX = 0, rllY = 0, rllZ = 0, rfX = 0, rfY = 0, rfZ = 0;
   let lpX = breath * 0.03, lpZ = -0.04 + Math.sin(tClock * 1.5) * 0.025;
   let rpX = breath * 0.03, rpZ = 0.04 - Math.sin(tClock * 1.5) * 0.025;
 
@@ -2016,11 +2138,25 @@ function animate(nowMs) {
     }
     case 'sit_chair': {
       applyPostureBase();
-      spineX = -0.07 + breath * 0.015;
-      headX = state.mood === 'sleepy' ? 0.22 : 0.03;
-      headY = Math.sin(tClock * 0.8) * 0.10;
-      laX = -0.45; raX = -0.45; laZ = -0.34; raZ = 0.34;
-      lfaX = -0.72; rfaX = -0.72;
+      const vidEnergy = state.mediaKind === 'video' ? clamp(Number(state.mediaAudio?.energy) || 0, 0, 1) : 0;
+      const vidSpike = state.mediaKind === 'video' && nowMs < state.videoSpikeUntil;
+      if (vidSpike) {
+        // Excited forward lean on dramatic video moments!
+        spineX = 0.12; chestX = 0.08; headX = -0.06; headY = Math.sin(tClock * 3.5) * 0.08;
+        laX = -0.72; raX = -0.72; laZ = -0.40; raZ = 0.40; lfaX = -0.85; rfaX = -0.85;
+        lllX = 1.32 + Math.sin(tClock * 9) * 0.18; rllX = 1.32 - Math.sin(tClock * 9) * 0.18;
+      } else {
+        spineX = (state.mediaKind === 'video' && vidEnergy < 0.14 ? -0.12 : -0.05) + breath * 0.016;
+        spineZ = Math.sin(tClock * 0.7) * 0.028;
+        chestY = Math.sin(tClock * 0.55) * 0.06;
+        headX = state.mood === 'sleepy' ? 0.22 : (vidEnergy > 0.25 ? 0.06 + Math.sin(tClock * 4.2) * 0.04 : 0.03);
+        headY = Math.sin(tClock * 0.8) * 0.11;
+        headZ = Math.sin(tClock * 0.5) * 0.045;
+        laX = -0.45; raX = -0.45; laZ = -0.34; raZ = 0.34;
+        lfaX = -0.72; rfaX = -0.72;
+        lhX = Math.sin(tClock * 1.4) * 0.08; rhX = -Math.sin(tClock * 1.4) * 0.08;
+        lfX = Math.sin(tClock * 2.1) * 0.14; rfX = -Math.sin(tClock * 2.1) * 0.14;
+      }
       allowCursorTrack = true;
       break;
     }
@@ -2107,6 +2243,218 @@ function animate(nowMs) {
     case 'shake_head': {
       applyPostureBase();
       headY = Math.sin(tClock * 13) * 0.28;
+      break;
+    }
+    case 'dance_music': {
+      // 8 distinct human-like dance styles synced to real BPM + bass/mid/treble + 4 rotating phrases!
+      const aud = state.mediaAudio || {};
+      const bass = clamp(Number(aud.bass) || 0.35, 0.12, 1.0);
+      const mid = clamp(Number(aud.mid) || 0.30, 0.10, 1.0);
+      const treb = clamp(Number(aud.treble) || 0.25, 0.08, 1.0);
+      const pulse = state.beatPulse || 0;
+      const p = state.beatPhase;
+      const b1 = Math.sin(p);        // 1x beat
+      const b2 = Math.cos(p);        // quarter-phase lag
+      const bh = Math.sin(p * 0.5);  // half-time (side-to-side!)
+      const bch = Math.cos(p * 0.5);
+      const bdbl = Math.sin(p * 2);  // double-time accents
+      const phrase = Math.floor((p / (Math.PI * 2)) / 8) % 4; // switches variation every 8 beats!
+      const style = state.danceStyle || 'pop_groove';
+
+      if (style === 'bounce_hiphop') {
+        // Low knee dip, deep hip sway, swagger shoulder pop & forearm cross-grooves
+        const dip = Math.max(0, b1) * (0.045 + bass * 0.05) + pulse * 0.02;
+        rootY = -dip * 0.35 + Math.abs(bh) * 0.03;
+        hipsZ = bh * (0.11 + bass * 0.06); hipsY = b1 * 0.18; hipsX = 0.08 + dip;
+        spineX = 0.12 + dip * 0.8; spineY = -bh * 0.20; spineZ = -hipsZ * 0.55;
+        chestY = -hipsY * 0.85; chestZ = -spineZ * 0.6;
+        neckX = -0.06; headX = Math.max(0, b1) * 0.22 + pulse * 0.08; headY = bh * 0.14; headZ = -bh * 0.12;
+        lulX = -0.26 - dip * 1.8 - Math.max(0, bh) * 0.14; rulX = -0.26 - dip * 1.8 - Math.max(0, -bh) * 0.14;
+        lulZ = -0.10 - bh * 0.08; rulZ = 0.10 - bh * 0.08;
+        lllX = 0.42 + dip * 2.2; rllX = 0.42 + dip * 2.2;
+        lfX = -0.16; rfX = -0.16; lfZ = -lulZ * 0.8; rfZ = -rulZ * 0.8;
+        if (phrase % 2 === 0) {
+          laX = -0.82 + b1 * 0.32; raX = -0.82 - b1 * 0.32;
+          laZ = -0.34 - Math.abs(bh) * 0.22; raZ = 0.34 + Math.abs(bh) * 0.22;
+          lfaX = -0.95 + bch * 0.25; rfaX = -0.95 - bch * 0.25;
+          lfaZ = 0.55; rfaZ = -0.55; lfaY = b1 * 0.35; rfaY = -b1 * 0.35;
+        } else {
+          // Cross-body swagger swing
+          laX = -1.05 + bh * 0.45; raX = -0.55 - bh * 0.45;
+          laZ = -0.45 + b1 * 0.18; raZ = 0.62 - b1 * 0.18;
+          lfaX = -0.80; rfaX = -0.92; lfaZ = 0.35 + bh * 0.42; rfaZ = -0.45 + bh * 0.42;
+        }
+        lhX = b1 * 0.32; rhX = -b1 * 0.32; lhY = treb * 0.45 * b2; rhY = -treb * 0.45 * b2;
+        rootYaw = MODEL_YAW_OFFSET + bh * 0.26;
+      } else if (style === 'lofi_sway') {
+        // Dreamy soft wave sway, figure-8 wrists, gentle head tilt, relaxed knees
+        const s = bh;
+        rootY = Math.sin(p * 0.5) * 0.015 + Math.abs(Math.sin(p * 0.25)) * 0.01;
+        hipsZ = s * 0.10; hipsY = Math.sin(p * 0.25) * 0.12; hipsX = -0.02;
+        spineZ = -s * 0.09; spineY = Math.cos(p * 0.25) * 0.10; spineX = 0.03 + b2 * 0.02;
+        chestZ = -s * 0.06; chestY = -hipsY * 0.65;
+        neckZ = s * 0.06; headZ = s * 0.14; headY = Math.sin(p * 0.25) * 0.18; headX = 0.06 + b2 * 0.05;
+        lulX = -0.08 - Math.max(0, s) * 0.10; rulX = -0.08 - Math.max(0, -s) * 0.10;
+        lulZ = -0.05 - s * 0.06; rulZ = 0.05 - s * 0.06;
+        lllX = 0.14 + Math.max(0, s) * 0.12; rllX = 0.14 + Math.max(0, -s) * 0.12;
+        lfX = -0.05; rfX = -0.05; lfZ = -lulZ; rfZ = -rulZ;
+        if (phrase < 2) {
+          laZ = -0.45 - Math.sin(p * 0.5) * 0.35; raZ = 0.45 - Math.sin(p * 0.5) * 0.35;
+          laX = -0.25 + b2 * 0.18; raX = -0.25 - b2 * 0.18;
+          lfaX = -0.58 + b1 * 0.18; rfaX = -0.58 - b1 * 0.18;
+        } else {
+          laZ = -0.32; raZ = 0.85 + b2 * 0.28;
+          laX = -0.35 + b1 * 0.14; raX = -0.55 + b1 * 0.20;
+          lfaX = -0.78; rfaX = -0.52 + b2 * 0.24; rfaZ = 0.28;
+        }
+        lhZ = Math.sin(p * 0.5) * 0.28; rhZ = Math.cos(p * 0.5) * 0.28;
+        lhX = b2 * 0.22; rhX = -b2 * 0.22;
+        rootYaw = MODEL_YAW_OFFSET + Math.sin(p * 0.25) * 0.22;
+      } else if (style === 'edm_hype') {
+        // High-energy bass jumps, alternating fist pumps / windmill arms, rapid twist
+        const jump = Math.abs(b1) * (0.08 + bass * 0.075) + pulse * 0.035;
+        rootY = jump;
+        rootYaw = MODEL_YAW_OFFSET + bh * 0.34;
+        hipsZ = b2 * 0.11; hipsY = -bh * 0.22;
+        spineX = 0.04 - jump * 0.4; spineY = bh * 0.24; spineZ = -hipsZ * 0.6;
+        chestY = bh * 0.20; chestX = 0.03;
+        headX = Math.max(0, bdbl) * 0.14; headZ = -bh * 0.10;
+        lulX = -0.18 + Math.max(0, b1) * 0.28; rulX = -0.18 + Math.max(0, -b1) * 0.28;
+        lulZ = -0.14; rulZ = 0.14;
+        lllX = 0.36 + jump * 1.4; rllX = 0.36 + jump * 1.4;
+        lfX = -jump * 0.8; rfX = -jump * 0.8;
+        if (phrase === 0 || phrase === 2) {
+          // Alternating fist pumps high overhead!
+          laZ = -1.78 - b1 * 0.35; raZ = 1.78 + b1 * 0.35;
+          laX = -0.45 - b1 * 0.28; raX = -0.45 + b1 * 0.28;
+          lfaX = -0.38 - Math.max(0, -b1) * 0.42; rfaX = -0.38 - Math.max(0, b1) * 0.42;
+        } else {
+          // Big double-arm festival bounce!
+          laZ = -1.55 - Math.abs(b1) * 0.42; raZ = 1.55 + Math.abs(b1) * 0.42;
+          laX = -0.42 + b2 * 0.35; raX = -0.42 + b2 * 0.35;
+          lfaX = -0.32 + bdbl * 0.20; rfaX = -0.32 + bdbl * 0.20;
+        }
+        lhZ = -0.25 * b2; rhZ = 0.25 * b2;
+      } else if (style === 'rock_headbang') {
+        // Wide power stance, punchy beat headbang (face stays visible!), air-guitar strum + fret!
+        rootY = Math.abs(b1) * 0.032 + pulse * 0.015;
+        rootYaw = MODEL_YAW_OFFSET - 0.26 + bh * 0.18;
+        hipsX = 0.06; hipsZ = bh * 0.06;
+        spineX = 0.10 + Math.max(0, b1) * 0.09; spineY = 0.10 - bh * 0.14;
+        chestX = 0.06 + Math.max(0, b1) * 0.06; chestY = 0.14;
+        neckX = 0.06; headX = 0.08 + b1 * (0.20 + mid * 0.10); headZ = bh * 0.12;
+        lulX = -0.18; rulX = -0.12; lulZ = -0.22; rulZ = 0.22;
+        lllX = 0.28; rllX = 0.22; lfZ = 0.20; rfZ = -0.20; lfX = -0.10; rfX = -0.10;
+        if (phrase % 2 === 0) {
+          // Air guitar! Left arm frets neck, right arm strums furiously
+          laX = -0.95; laZ = -0.58; lfaX = -0.78; lfaZ = 0.38; lhX = 0.25;
+          raX = -0.68 + bdbl * 0.24; raZ = 0.44; rfaX = -0.88 + bdbl * 0.42; rfaZ = -0.42; rhX = bdbl * 0.45;
+        } else {
+          // High rock fist pump!
+          laZ = -1.78 + b1 * 0.22; laX = -0.42; lfaX = -0.35;
+          raX = -0.78; raZ = 0.38; rfaX = -0.95 + bdbl * 0.26; rfaZ = -0.34;
+        }
+      } else if (style === 'disco_twirl') {
+        // Classic Saturday-Night point-up / point-down diagonal swap + periodic smooth 360 twirl!
+        const twirling = phrase === 3;
+        if (twirling) {
+          rootYaw = MODEL_YAW_OFFSET + ((p * 0.5) % (Math.PI * 2));
+          laZ = -1.35; raZ = 1.35; laX = -0.35; raX = -0.35; lfaX = -0.28; rfaX = -0.28;
+          rootY = Math.abs(b1) * 0.065;
+          lulZ = -0.08; rulZ = 0.08; lllX = 0.16; rllX = 0.16;
+        } else {
+          const flip = bh >= 0 ? 1 : -1;
+          rootY = Math.abs(b1) * 0.048 + pulse * 0.02;
+          rootYaw = MODEL_YAW_OFFSET + bh * 0.28;
+          hipsZ = -bh * 0.16; hipsY = bh * 0.22;
+          spineZ = bh * 0.12; spineY = -bh * 0.18; chestY = -bh * 0.14;
+          headZ = bh * 0.14; headY = -bh * 0.20; headX = Math.max(0, b1) * 0.10;
+          lulZ = -0.09 - Math.max(0, bh) * 0.12; rulZ = 0.09 + Math.max(0, -bh) * 0.12;
+          lulX = -Math.max(0, -b1) * 0.22; rulX = -Math.max(0, b1) * 0.22;
+          lllX = Math.max(0, -b1) * 0.34; rllX = Math.max(0, b1) * 0.34;
+          lfX = -lulX * 0.5; rfX = -rulX * 0.5; lfZ = -lulZ; rfZ = -rulZ;
+          // High diagonal disco point: one arm soaring high up-out, other angled down-across hip!
+          if (flip > 0) {
+            raZ = 2.02 + b1 * 0.14; raX = -0.36; rfaX = -0.14; rhZ = 0.22;
+            laX = -0.38; laZ = -0.32; lfaX = -0.88; lfaZ = 0.42;
+          } else {
+            laZ = -2.02 - b1 * 0.14; laX = -0.36; lfaX = -0.14; lhZ = -0.22;
+            raX = -0.38; raZ = 0.32; rfaX = -0.88; rfaZ = -0.42;
+          }
+        }
+      } else if (style === 'desi_bhangra') {
+        // Joyful raised light-bulb wrists soaring overhead, energetic shoulder shrugs, high knee lifts!
+        const lift = b1;
+        rootY = Math.abs(b1) * (0.06 + bass * 0.05) + pulse * 0.025;
+        rootYaw = MODEL_YAW_OFFSET + bh * 0.28;
+        hipsZ = bh * 0.13; hipsY = b1 * 0.16;
+        spineZ = -bh * 0.09 + b2 * 0.06; spineY = -bh * 0.20;
+        chestZ = Math.sin(p * 2) * 0.08; chestX = -0.05;
+        headZ = bh * 0.14; headY = -bh * 0.16; headX = -0.04 + b1 * 0.07;
+        // Classic alternating bhangra knee hops!
+        lulX = -Math.max(0, lift) * 0.62 - 0.10; rulX = -Math.max(0, -lift) * 0.62 - 0.10;
+        lllX = Math.max(0, lift) * 0.78 + 0.18; rllX = Math.max(0, -lift) * 0.78 + 0.18;
+        lulZ = -0.10; rulZ = 0.10; lfX = -0.20; rfX = -0.20;
+        if (phrase % 2 === 0) {
+          // Both hands soaring high overhead twisting light-bulbs!
+          laZ = -1.82 - mid * 0.16; raZ = 1.82 + mid * 0.16;
+          laX = -0.36 + b1 * 0.18; raX = -0.36 - b1 * 0.18;
+          lfaX = -0.42; rfaX = -0.42; lfaZ = 0.36 + bdbl * 0.18; rfaZ = -0.36 - bdbl * 0.18;
+          lfaY = bdbl * 0.65; rfaY = -bdbl * 0.65;
+          lhY = bdbl * 0.85; rhY = -bdbl * 0.85;
+        } else {
+          // Wide shoulder-shrug groove!
+          laZ = -1.25; raZ = 1.25; laX = -0.45 + bdbl * 0.22; raX = -0.45 - bdbl * 0.22;
+          lfaX = -0.82; rfaX = -0.82; lfaZ = 0.35; rfaZ = -0.35;
+          lhZ = bdbl * 0.45; rhZ = -bdbl * 0.45;
+        }
+      } else if (style === 'kpop_sharp') {
+        // Snappy syncopated wrist flicks, crisp chest isolations, diagonal tilts!
+        const snap = Math.tanh(b1 * 3.0);
+        const snapH = Math.tanh(bh * 3.0);
+        rootY = Math.abs(snap) * 0.045 + pulse * 0.025;
+        rootYaw = MODEL_YAW_OFFSET + snapH * 0.28;
+        hipsZ = -snapH * 0.14; hipsY = snap * 0.20;
+        spineZ = snapH * 0.10; spineY = -snap * 0.22; chestY = snapH * 0.18; chestZ = -snapH * 0.09;
+        headZ = -snapH * 0.14; headY = snap * 0.18; headX = Math.max(0, snap) * 0.08;
+        lulZ = -0.08 - Math.max(0, snapH) * 0.12; rulZ = 0.08 + Math.max(0, -snapH) * 0.12;
+        lulX = -Math.max(0, snap) * 0.22; rulX = -Math.max(0, -snap) * 0.22;
+        lllX = Math.max(0, snap) * 0.35; rllX = Math.max(0, -snap) * 0.35;
+        lfX = -lulX * 0.45; rfX = -rulX * 0.45; lfZ = -lulZ; rfZ = -rulZ;
+        if (phrase === 0 || phrase === 2) {
+          laX = -1.25 + snap * 0.35; raX = -1.25 - snap * 0.35;
+          laZ = -0.45; raZ = 0.45;
+          lfaX = -0.95 - snapH * 0.35; rfaX = -0.95 + snapH * 0.35;
+          lfaZ = 0.48 * snapH; rfaZ = 0.48 * snapH;
+          lhY = snap * 0.55; rhY = -snap * 0.55;
+        } else {
+          // Crisp side-wave heart/pose accent
+          laX = -0.85; laZ = -0.68 - Math.max(0, snapH) * 0.45; lfaX = -0.72; lfaZ = 0.55;
+          raX = -1.48; raZ = 0.36; rfaX = -0.85; rfaZ = -0.35;
+        }
+      } else {
+        // Default: pop_groove (step-touch, figure-8 hips, upbeat arm sweeps, claps!)
+        rootY = Math.abs(b1) * (0.048 + bass * 0.04) + pulse * 0.022;
+        rootYaw = MODEL_YAW_OFFSET + bh * 0.24;
+        hipsZ = bh * 0.14; hipsY = b2 * 0.16; hipsX = 0.02;
+        spineZ = -bh * 0.09; spineY = -hipsY * 0.75; chestY = -bh * 0.16;
+        headZ = bh * 0.10; headY = -bh * 0.12; headX = Math.max(0, b1) * 0.12;
+        lulZ = -0.09 - Math.max(0, bh) * 0.14; rulZ = 0.09 + Math.max(0, -bh) * 0.14;
+        lulX = -Math.max(0, b1) * 0.20; rulX = -Math.max(0, -b1) * 0.20;
+        lllX = Math.max(0, b1) * 0.32; rllX = Math.max(0, -b1) * 0.32;
+        lfX = -lulX * 0.5; rfX = -rulX * 0.5; lfZ = -lulZ; rfZ = -rulZ;
+        if (phrase % 2 === 0) {
+          laZ = -0.85 + bh * 0.58; raZ = 0.85 + bh * 0.58;
+          laX = -0.45 + b1 * 0.38; raX = -0.45 - b1 * 0.38;
+          lfaX = -0.62 - mid * 0.2; rfaX = -0.62 - mid * 0.2;
+        } else {
+          // Cute center clap on downbeat!
+          const cl = Math.max(0, b1);
+          laX = -0.95; raX = -0.95; laZ = -0.35 + cl * 0.30; raZ = 0.35 - cl * 0.30;
+          lfaX = -0.75; rfaX = -0.75; lfaZ = 0.38 + cl * 0.28; rfaZ = -0.38 - cl * 0.28;
+        }
+        lhZ = b2 * 0.28; rhZ = -b2 * 0.28;
+      }
       break;
     }
     case 'dance': {
@@ -2263,32 +2611,51 @@ function animate(nowMs) {
     neckZ = -state.glanceYaw * 0.14;
   }
 
-  chibiRoot.position.y = damp(chibiRoot.position.y, rootY, 10, dt);
-  chibiRoot.position.z = damp(chibiRoot.position.z, rootZ, 10, dt);
-  chibiRoot.rotation.y = dampAngle(chibiRoot.rotation.y, rootYaw, 9, dt);
-  chibiRoot.rotation.z = damp(chibiRoot.rotation.z, rootTiltZ, 10, dt);
+  // Real spring-damper physics on pigtails (lags behind head motion, jumps, spins & beats!)
+  const dRootY = (rootY - prevHeadVel.lastRootY) / dt;
+  const dHeadY = (headY - prevHeadVel.lastY) / dt;
+  prevHeadVel.lastRootY = rootY; prevHeadVel.lastY = headY;
+  const targetLpX = lpX + clamp(-dRootY * 0.22, -0.45, 0.55);
+  const targetRpX = rpX + clamp(-dRootY * 0.22, -0.45, 0.55);
+  const targetLpZ = lpZ + clamp(-dHeadY * 0.08 - rootTiltZ * 0.55, -0.35, 0.35);
+  const targetRpZ = rpZ + clamp(-dHeadY * 0.08 - rootTiltZ * 0.55, -0.35, 0.35);
+  const k = 42, dmp = 6.2;
+  pigtailSpring.lxv += ((targetLpX - pigtailSpring.lx) * k - pigtailSpring.lxv * dmp) * dt;
+  pigtailSpring.lx += pigtailSpring.lxv * dt;
+  pigtailSpring.lzv += ((targetLpZ - pigtailSpring.lz) * k - pigtailSpring.lzv * dmp) * dt;
+  pigtailSpring.lz += pigtailSpring.lzv * dt;
+  pigtailSpring.rxv += ((targetRpX - pigtailSpring.rx) * k - pigtailSpring.rxv * dmp) * dt;
+  pigtailSpring.rx += pigtailSpring.rxv * dt;
+  pigtailSpring.rzv += ((targetRpZ - pigtailSpring.rz) * k - pigtailSpring.rzv * dmp) * dt;
+  pigtailSpring.rz += pigtailSpring.rzv * dt;
+
+  chibiRoot.position.y = damp(chibiRoot.position.y, rootY, 12, dt);
+  chibiRoot.position.z = damp(chibiRoot.position.z, rootZ, 12, dt);
+  chibiRoot.rotation.x = damp(chibiRoot.rotation.x, rootTiltX, 11, dt);
+  chibiRoot.rotation.y = dampAngle(chibiRoot.rotation.y, rootYaw, 10, dt);
+  chibiRoot.rotation.z = damp(chibiRoot.rotation.z, rootTiltZ, 11, dt);
 
   if (chibiReady) {
-    const rate = state.anim === 'fall' ? 18 : 11;
+    const rate = state.anim === 'fall' ? 18 : state.anim === 'dance_music' ? 15 : 11;
     setBone('Hips', hipsX, hipsY, hipsZ, rate, dt);
-    setBone('Spine', spineX, 0, 0, rate, dt);
-    setBone('Chest', chestX, 0, 0, rate, dt);
-    setBone('Neck', neckX, 0, neckZ, rate, dt);
+    setBone('Spine', spineX, spineY, spineZ, rate, dt);
+    setBone('Chest', chestX, chestY, chestZ, rate, dt);
+    setBone('Neck', neckX, neckY, neckZ, rate, dt);
     setBone('Head', headX, headY, headZ, rate, dt);
     setBone('LeftArm', laX, laY, laZ, rate, dt);
-    setBone('LeftForeArm', lfaX, 0, lfaZ, rate + 2, dt);
-    setBone('LeftHand', lhX, 0, lhZ, rate + 2, dt);
+    setBone('LeftForeArm', lfaX, lfaY, lfaZ, rate + 2, dt);
+    setBone('LeftHand', lhX, lhY, lhZ, rate + 2, dt);
     setBone('RightArm', raX, raY, raZ, rate, dt);
-    setBone('RightForeArm', rfaX, 0, rfaZ, rate + 2, dt);
-    setBone('RightHand', rhX, 0, rhZ, rate + 2, dt);
-    setBone('LeftUpLeg', lulX, 0, 0, rate, dt);
-    setBone('LeftLowLeg', lllX, 0, 0, rate, dt);
-    setBone('LeftFoot', lfX, 0, 0, rate, dt);
-    setBone('RightUpLeg', rulX, 0, 0, rate, dt);
-    setBone('RightLowLeg', rllX, 0, 0, rate, dt);
-    setBone('RightFoot', rfX, 0, 0, rate, dt);
-    setBone('LeftPigtail', lpX, 0, lpZ, 8, dt);
-    setBone('RightPigtail', rpX, 0, rpZ, 8, dt);
+    setBone('RightForeArm', rfaX, rfaY, rfaZ, rate + 2, dt);
+    setBone('RightHand', rhX, rhY, rhZ, rate + 2, dt);
+    setBone('LeftUpLeg', lulX, lulY, lulZ, rate, dt);
+    setBone('LeftLowLeg', lllX, lllY, lllZ, rate, dt);
+    setBone('LeftFoot', lfX, lfY, lfZ, rate, dt);
+    setBone('RightUpLeg', rulX, rulY, rulZ, rate, dt);
+    setBone('RightLowLeg', rllX, rllY, rllZ, rate, dt);
+    setBone('RightFoot', rfX, rfY, rfZ, rate, dt);
+    setBone('LeftPigtail', clamp(pigtailSpring.lx, -0.22, 0.22), 0, clamp(pigtailSpring.lz, -0.20, 0.18), 22, dt);
+    setBone('RightPigtail', clamp(pigtailSpring.rx, -0.22, 0.22), 0, clamp(pigtailSpring.rz, -0.18, 0.20), 22, dt);
   }
   // --- Speaking Mouth Animation (Live Gemini Audio RMS + organic bubble syllable envelope!) ---
   let mouthTarget = 0;
@@ -2396,6 +2763,22 @@ window.__kira = {
   setFullscreenPaused,
   setScale: (s) => setScale(s, true),
   setMood,
+  testMusic: (style = 'pop_groove', bpm = 122) => {
+    state.mediaTestOverride = { kind: 'music', style, bpm, bass: 0.72, mid: 0.58, treble: 0.48, energy: 0.72 };
+    state.mediaKind = 'music'; state.danceStyle = style;
+    state.posture = 'floor'; startAnim('dance_music', 0, PRIO.USER, true);
+    showBubble(pick(STYLE_INTRO_LINES[style] || STYLE_INTRO_LINES.pop_groove), 'happy', '🎶', 3200);
+  },
+  testVideo: (title = 'Video') => {
+    state.mediaTestOverride = { kind: 'video', energy: 0.65, bpm: 96 };
+    state.mediaKind = 'video'; state.movieMode = true; state.movieTitle = title;
+    state.videoSpikeUntil = performance.now() + 2600;
+    sitChair(false, true, 0, PRIO.USER);
+  },
+  stopMediaTest: () => {
+    state.mediaTestOverride = null; state.mediaKind = 'none'; state.movieMode = false;
+    startAnim('idle', 0, PRIO.REST, true);
+  },
   speakTest: (ms = 2400) => { state.talkUntil = performance.now() + ms; },
   say: (text, mood = 'neutral', emoji = '') => showBubble(text, mood, emoji, 4800),
   state: () => ({
@@ -2414,6 +2797,10 @@ window.__kira = {
     iconPhase: state.iconTask?.phase || null,
     cornerMove: Boolean(state.cornerMove),
     mouthOpen: Number(state.mouthOpenAmount.toFixed(2)),
+    mediaKind: state.mediaKind,
+    danceStyle: state.danceStyle,
+    bpm: state.mediaAudio?.bpm || 0,
+    audioAvailable: Boolean(state.mediaAudio?.available),
     bookVisible: book3D.visible,
     kbVisible: keyboard3D.visible,
     chairVisible: chair3D.visible,

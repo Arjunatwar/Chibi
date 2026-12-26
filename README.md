@@ -29,6 +29,10 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 - **2D desktop icon play & restore:** When you are actually on the desktop (`Progman`/`WorkerW`), Chibi backs up every icon position first, physically moves in 2D `(x, y)` right next to each target icon, reaches out, carries it to its new position, and commits the move upon arrival. Asking her to arrange icons back sends her to walk each displaced icon back to its saved spot.
 - **Speaking mouth animation (lip-sync):** Animated 3D mouth rig mounted on the `Head` bone, driven both by live Web Audio `AnalyserNode` RMS amplitude during Gemini Live voice playback and by natural syllable cadence during speech-bubble replies.
 - **Summonable 3D props:** Her 3D chair (with popcorn for windowed movies/players), hardcover storybook (facing her, pages flipping strictly on the open side), mini holographic keyboard (with glowing Enter key slam animation), and app-launch portal stay hidden until needed.
+- **Real-time music & video reactions:** Uses Windows Global System Media Transport Controls (GSMTC) together with a zero-dependency 11 KB C# WASAPI Loopback 1024-point FFT analyzer (`tools/chibi-audio/ChibiAudio.cs`) to detect live playback status, track title/artist, video vs. music classification, BPM, bass/mid/treble energy, and beat hits directly from speaker output (no microphone required, zero audio recorded or uploaded).
+  - **Videos:** Automatically summons her 3D chair + popcorn in windowed mode and reacts with subtle nods and excited forward leans on dramatic audio spikes.
+  - **Music (never the same dance twice):** Matches 8 distinct choreography styles (`pop_groove`, `bounce_hiphop`, `edm_hype`, `lofi_sway`, `rock_headbang`, `disco_twirl`, `desi_bhangra`, `kpop_sharp`) to track genre/title cues and live audio fingerprints, rotating across 4 sub-phrases every 8 beats.
+- **Full 3-axis 20-bone flexibility:** All 17 core skeletal joints (`Hips`, `Spine`, `Chest`, `Neck`, `Head`, shoulders, forearms, hands, thighs, shins, feet) move across all 3 axes (`rx`, `ry`, `rz`) with counter-twist isolation between hips and chest, plus spring-damper physics on both pigtails.
 - **Fullscreen & game auto-pause:** Detects Direct3D fullscreen, presentation mode, and monitor-filling windows via `SHQueryUserNotificationState` + monitor bounds, hiding Chibi and suspending `requestAnimationFrame` and microphone capture until you exit.
 
 ### AI Brain, Voice & Privacy
@@ -42,11 +46,15 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 
 ---
 
-## Recent Visual & Animation Fixes (v10)
+## Recent Visual & Animation Fixes (v10 to v12)
 
 Preview of the repaired 20-bone Chibi mesh (`docs/model-check-v10.png`):
 
 ![Chibi v10 mesh verification: front, speaking mouth close-up, chair sit, and side walk](docs/model-check-v10.png)
+
+Preview of 4 distinct audio-reactive dance styles (`docs/dances-v12.png`):
+
+![Chibi dance styles: bounce_hiphop, rock_headbang, disco_twirl, desi_bhangra](docs/dances-v12.png)
 
 - **Mesh & shading cleanup (`dist/assets/chibi/chibi_mesh.bin`):**
   - Removed **6,706** exact duplicate coplanar triangles that caused z-fighting speckles.
@@ -84,6 +92,8 @@ chibi/
 ├── build/                        # Source PNG & ICO brand assets
 ├── installer/
 │   └── chibi_installer.iss       # Inno Setup 6 script (splits large builds into .bin slices)
+├── tools/
+│   └── chibi-audio/ChibiAudio.cs # Zero-dependency WASAPI Loopback FFT / beat / BPM analyzer
 └── docs/                         # README visual assets
 ```
 
