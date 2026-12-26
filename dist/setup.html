@@ -7,35 +7,36 @@
     <link rel="icon" type="image/png" href="/assets/chibi/icon.png" />
     <style>
       :root {
-        --bg: #0b1020;
-        --panel: rgba(20, 27, 50, 0.90);
-        --border: rgba(125, 206, 255, 0.24);
-        --text: #f3f7ff;
-        --muted: #9eb3d4;
-        --accent: #4ad6ff;
-        --accent-2: #a076ff;
-        --pink: #ff82c8;
-        --ok: #3ce096;
-        --err: #ff6b7a;
+        --bg: #f7f4ef;
+        --surface: #ffffff;
+        --linen: #efebe4;
+        --border: #e1d9ce;
+        --border-strong: #cfc4b5;
+        --ink: #1a1715;
+        --muted: #5b524c;
+        --accent: #d95338;
+        --accent-hover: #be432b;
+        --teal: #244f5e;
+        --teal-tint: #e6f0f3;
+        --sage: #2f6b4f;
+        --err: #a42c1a;
       }
       * { box-sizing: border-box; }
       html, body {
         margin: 0; padding: 0; width: 100%; height: 100%;
         overflow: hidden;
-        background:
-          radial-gradient(circle at 22% 55%, rgba(74, 214, 255, 0.22), transparent 44%),
-          radial-gradient(circle at 80% 18%, rgba(160, 118, 255, 0.22), transparent 45%),
-          linear-gradient(135deg, #090e1d 0%, #101833 55%, #161331 100%);
-        color: var(--text);
+        background: var(--bg);
+        color: var(--ink);
         font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
         user-select: none;
+        -webkit-font-smoothing: antialiased;
       }
       .shell {
         display: grid;
         grid-template-columns: 350px 1fr;
         height: 100%;
       }
-      /* Left live 3D Chibi showcase */
+      /* Left live 3D Chibi stage */
       .left {
         position: relative;
         display: flex;
@@ -43,7 +44,10 @@
         align-items: center;
         justify-content: flex-end;
         overflow: hidden;
-        border-right: 1px solid rgba(255, 255, 255, 0.06);
+        background:
+          radial-gradient(#c6bbb0 1px, transparent 1px) 0 0 / 20px 20px,
+          linear-gradient(170deg, #faf7f2 0%, #ede7dd 100%);
+        border-right: 1px solid var(--border);
       }
       #chibi-canvas {
         position: absolute;
@@ -53,26 +57,26 @@
         display: block;
       }
       .pedestal {
-        width: 210px;
-        height: 28px;
+        width: 196px;
+        height: 22px;
         margin-bottom: 34px;
         border-radius: 50%;
-        background: radial-gradient(ellipse at center, rgba(74, 214, 255, 0.42), rgba(160, 118, 255, 0.16) 55%, transparent 75%);
-        box-shadow: 0 0 36px rgba(74, 214, 255, 0.28);
-        transition: opacity 0.35s ease;
+        background: radial-gradient(ellipse at center, rgba(26, 23, 21, 0.20), transparent 72%);
+        transition: opacity 0.3s ease;
       }
       .setup-bubble {
         position: absolute;
-        top: 52px;
+        top: 50px;
         left: 50%;
         transform: translateX(-50%);
-        max-width: 290px;
-        padding: 10px 16px;
-        border-radius: 18px;
-        background: rgba(15, 21, 42, 0.92);
-        border: 1.5px solid rgba(255, 130, 200, 0.72);
-        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
-        font-size: 13.5px;
+        max-width: 285px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: var(--surface);
+        border: 1px solid var(--border-strong);
+        box-shadow: 0 8px 20px rgba(26, 23, 21, 0.08);
+        color: var(--ink);
+        font-size: 13px;
         font-weight: 600;
         text-align: center;
         line-height: 1.35;
@@ -82,12 +86,12 @@
         content: "";
         position: absolute;
         left: 50%;
-        bottom: -7px;
-        width: 12px;
-        height: 12px;
-        background: rgba(15, 21, 42, 0.92);
-        border-right: 1.5px solid rgba(255, 130, 200, 0.72);
-        border-bottom: 1.5px solid rgba(255, 130, 200, 0.72);
+        bottom: -6px;
+        width: 10px;
+        height: 10px;
+        background: var(--surface);
+        border-right: 1px solid var(--border-strong);
+        border-bottom: 1px solid var(--border-strong);
         transform: translateX(-50%) rotate(45deg);
       }
       /* Right setup steps */
@@ -96,60 +100,62 @@
         flex-direction: column;
         justify-content: center;
         padding: 44px 48px;
+        background: var(--surface);
       }
-      .step { display: none; animation: fadeIn 0.28s ease; }
+      .step { display: none; animation: fadeIn 0.26s ease; }
       .step.active { display: block; }
       @keyframes fadeIn {
-        from { opacity: 0; transform: translateY(8px); }
+        from { opacity: 0; transform: translateY(6px); }
         to { opacity: 1; transform: translateY(0); }
       }
       .tag {
         display: inline-block;
-        padding: 5px 12px;
-        border-radius: 999px;
+        padding: 4px 10px;
+        border-radius: 6px;
         font-size: 11px;
         font-weight: 700;
-        letter-spacing: 0.8px;
+        letter-spacing: 0.06em;
         text-transform: uppercase;
-        color: #82e8ff;
-        background: rgba(74, 214, 255, 0.14);
-        border: 1px solid rgba(74, 214, 255, 0.4);
+        color: var(--teal);
+        background: var(--teal-tint);
+        border: 1px solid rgba(36, 79, 94, 0.22);
       }
       h1 {
         margin: 14px 0 8px;
         font-size: 32px;
         line-height: 1.1;
-        background: linear-gradient(100deg, #fff 10%, #8be9ff 60%, #d2a8ff 100%);
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
+        letter-spacing: -0.025em;
+        color: var(--ink);
       }
       p {
         margin: 0 0 22px;
         color: var(--muted);
-        font-size: 14.5px;
-        line-height: 1.55;
+        font-size: 14px;
+        line-height: 1.6;
       }
       label {
         display: block;
-        font-size: 12.5px;
-        font-weight: 600;
-        color: #d7e6ff;
-        margin-bottom: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        margin-bottom: 7px;
       }
       input[type="password"], input[type="text"] {
         width: 100%;
-        padding: 12px 14px;
-        border-radius: 12px;
-        border: 1.5px solid rgba(255, 255, 255, 0.16);
-        background: rgba(20, 29, 54, 0.92);
-        color: var(--text);
+        padding: 11px 13px;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg);
+        color: var(--ink);
         font-size: 14px;
         outline: none;
         user-select: text;
       }
       input:focus {
         border-color: var(--accent);
-        box-shadow: 0 0 0 3px rgba(74, 214, 255, 0.18);
+        box-shadow: 0 0 0 2px rgba(217, 83, 56, 0.16);
       }
       .key-link-row {
         display: flex;
@@ -161,7 +167,7 @@
         color: var(--muted);
       }
       .key-link {
-        color: var(--accent);
+        color: var(--teal);
         font-weight: 600;
         text-decoration: none;
         cursor: pointer;
@@ -169,32 +175,33 @@
       .key-link:hover { text-decoration: underline; }
       .btn {
         width: 100%;
-        padding: 13px 18px;
-        border: none;
-        border-radius: 12px;
-        background: linear-gradient(135deg, var(--accent), var(--accent-2));
-        color: #091124;
-        font-size: 14.5px;
-        font-weight: 800;
+        padding: 12px 18px;
+        border: 1px solid var(--accent-hover);
+        border-radius: 8px;
+        background: var(--accent);
+        color: #ffffff;
+        font-size: 14px;
+        font-weight: 700;
         cursor: pointer;
-        transition: transform 0.12s ease, opacity 0.15s ease;
+        transition: background 0.14s ease, opacity 0.15s ease;
       }
-      .btn:hover { transform: translateY(-1px); }
-      .btn:disabled { opacity: 0.55; cursor: default; transform: none; }
+      .btn:hover { background: var(--accent-hover); }
+      .btn:disabled { opacity: 0.55; cursor: default; }
       .btn.ghost {
-        background: rgba(255, 255, 255, 0.08);
-        color: var(--text);
-        border: 1px solid rgba(255, 255, 255, 0.15);
+        background: var(--bg);
+        color: var(--ink);
+        border: 1px solid var(--border-strong);
         font-weight: 600;
         margin-top: 10px;
       }
+      .btn.ghost:hover { background: var(--linen); border-color: var(--ink); }
       .msg {
         min-height: 18px;
         margin-top: 10px;
         font-size: 12.5px;
         color: var(--err);
       }
-      .msg.ok { color: var(--ok); }
+      .msg.ok { color: var(--sage); font-weight: 600; }
       .dots {
         display: flex;
         gap: 6px;
@@ -203,18 +210,21 @@
       .dot {
         width: 24px;
         height: 4px;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.14);
+        border-radius: 2px;
+        background: var(--border);
       }
       .dot.on {
-        background: linear-gradient(90deg, var(--accent), var(--accent-2));
+        background: var(--accent);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .step { animation: none; }
       }
     </style>
   </head>
   <body>
     <div class="shell">
       <div class="left">
-        <div id="setup-bubble" class="setup-bubble">Hi! Add your Gemini key so I can wake up~</div>
+        <div id="setup-bubble" class="setup-bubble">Hi! Add your Gemini key so I can wake up.</div>
         <canvas id="chibi-canvas"></canvas>
         <div id="pedestal" class="pedestal"></div>
       </div>
@@ -224,14 +234,14 @@
         <div id="step-1" class="step active">
           <span class="tag">First-Time Setup</span>
           <h1>Meet Chibi</h1>
-          <p>Your tiny 3D desktop companion for Windows. Paste your Gemini API key to bring her to life on your taskbar.</p>
+          <p>Your 3D desktop companion for Windows. Paste your Gemini API key to bring her onto your taskbar. It stays stored locally on your PC.</p>
 
           <label for="key-input">Gemini API Key</label>
           <input id="key-input" type="password" placeholder="AIza..." autocomplete="off" />
 
           <div class="key-link-row">
             <span>Need a key? It takes 10 seconds.</span>
-            <a id="get-key-link" class="key-link" href="#">Get a free Gemini key →</a>
+            <a id="get-key-link" class="key-link" href="#">Get a free Gemini key &rarr;</a>
           </div>
 
           <button id="continue-btn" class="btn">Continue</button>
@@ -244,10 +254,10 @@
         <div id="step-2" class="step">
           <span class="tag">One Quick Question</span>
           <h1>Start with Windows?</h1>
-          <p>Should Chibi automatically pop onto your taskbar whenever you turn on your PC? You can change this anytime in Settings.</p>
+          <p>Should Chibi automatically launch onto your taskbar when you turn on your PC? You can change this anytime in Settings.</p>
 
-          <button id="autostart-yes" class="btn">Yes, start with Windows &amp; hop down!</button>
-          <button id="autostart-no" class="btn ghost">No, I'll open her myself</button>
+          <button id="autostart-yes" class="btn">Yes, start with Windows and hop down</button>
+          <button id="autostart-no" class="btn ghost">No, I will open her myself</button>
           <div id="step2-msg" class="msg ok"></div>
 
           <div class="dots"><div class="dot on"></div><div class="dot on"></div></div>
@@ -284,12 +294,11 @@
       const root = new THREE.Group();
       scene.add(root);
       const bonesByName = {};
-      let mode = 'wave'; // 'wave' | 'excited' | 'dropping'
+      let mode = 'wave';
       let dropStart = 0;
 
       function attachArms(bm) {
         const dressMat = new THREE.MeshStandardMaterial({ color: 0xD89178, roughness: 0.80, emissive: 0x22100c, emissiveIntensity: 0.10 });
-        const coreMat = new THREE.MeshStandardMaterial({ color: 0xB8735C, roughness: 0.88 });
         const laceMat = new THREE.MeshStandardMaterial({ color: 0xFFF4EC, roughness: 0.74, emissive: 0x1a1512, emissiveIntensity: 0.08 });
         const skinMat = new THREE.MeshStandardMaterial({ color: 0xCFA288, roughness: 0.74, emissive: 0x20110c, emissiveIntensity: 0.08 });
         const sealMat = new THREE.MeshStandardMaterial({ color: 0xC98068, roughness: 0.84, emissive: 0x1e0e0a, emissiveIntensity: 0.08 });
@@ -356,7 +365,6 @@
           sb('Head', -0.05, 0, Math.sin(t * 4) * 0.08);
         } else if (mode === 'dropping') {
           const e = (now - dropStart) / 1000;
-          // Cute upward leap (0..0.22s), then drop straight down off the setup window onto the desktop!
           root.position.y = e < 0.22 ? Math.sin((e / 0.22) * Math.PI / 2) * 0.22 : 0.22 - Math.pow((e - 0.22) * 2.3, 2) * 1.85;
           sb('LeftArm', -0.35, 0, -1.15); sb('RightArm', -0.35, 0, 1.15);
           sb('LeftUpLeg', -0.45, 0, 0); sb('RightUpLeg', -0.45, 0, 0);
@@ -367,7 +375,6 @@
       }
       requestAnimationFrame(loop);
 
-      // --- Setup Flow Logic ---
       const bubble = document.getElementById('setup-bubble');
       const keyInput = document.getElementById('key-input');
       const msg1 = document.getElementById('step1-msg');
@@ -386,12 +393,13 @@
           return;
         }
         continueBtn.disabled = true;
-        msg1.textContent = 'Checking your key…';
+        msg1.textContent = 'Checking your key...';
         msg1.className = 'msg ok';
         try {
           const resp = await fetch('/api/config/apikey', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(12000),
             body: JSON.stringify({ apiKey: keyVal })
           });
           const data = await resp.json();
@@ -401,13 +409,12 @@
             continueBtn.disabled = false;
             return;
           }
-          // Key verified! Advance to startup question
           mode = 'excited';
-          bubble.textContent = 'Yay! One last question before I hop down~';
+          bubble.textContent = 'Yay! One last question before I hop down.';
           document.getElementById('step-1').classList.remove('active');
           document.getElementById('step-2').classList.add('active');
         } catch {
-          msg1.textContent = 'Local server is still warming up — try again in a second.';
+          msg1.textContent = 'Local server is still warming up. Try again in a second.';
           msg1.className = 'msg';
           continueBtn.disabled = false;
         }
@@ -419,10 +426,10 @@
         document.getElementById('autostart-yes').disabled = true;
         document.getElementById('autostart-no').disabled = true;
         document.getElementById('pedestal').style.opacity = '0';
-        bubble.textContent = 'See you on your desktop! Wheee~';
+        bubble.textContent = 'See you on your desktop!';
         mode = 'dropping';
         dropStart = performance.now();
-        document.getElementById('step2-msg').textContent = 'Hopping down onto your taskbar…';
+        document.getElementById('step2-msg').textContent = 'Hopping down onto your taskbar...';
         setTimeout(() => {
           void invoke('complete_setup', { autoStart });
         }, 720);

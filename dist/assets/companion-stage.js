@@ -921,7 +921,7 @@ function isClimbableWindowed(w) {
 function climbWindow(win, customMsg = null, priority = PRIO.AUTO) {
   if (!isClimbableWindowed(win)) return false;
   if (state.animPriority >= PRIO.TRANS && priority < PRIO.TRANS) return false;
-  if (state.animPriority > priority && state.anim !== 'idle' && state.anim !== 'sit_edge' && state.anim !== 'sit_chair') return false;
+  if (state.animPriority > priority && state.anim !== 'idle' && state.anim !== 'sit_edge' && state.anim !== 'sit_chair' && state.anim !== 'sit_taskbar') return false;
   clearAnchor();
   state.posture = 'floor';
   state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
@@ -2458,11 +2458,13 @@ function animate(nowMs) {
       lulX = -1.46; rulX = -1.46;
       lllX = 1.44 + Math.sin(tClock * 2.1) * 0.08; rllX = 1.44 - Math.sin(tClock * 2.1) * 0.08;
     } else if (state.posture === 'taskbar_sit') {
-      // Hips rest flush right on the Windows taskbar edge with knees bent forward & feet playfully kicking!
-      rootYaw = MODEL_YAW_OFFSET; rootY = -0.132; rootZ = 0.068;
-      lulX = -1.42; rulX = -1.42;
-      lllX = 1.30 + Math.sin(tClock * 2.7) * 0.14; rllX = 1.30 - Math.sin(tClock * 2.7) * 0.14;
-      lfX = 0.16 + Math.sin(tClock * 2.7) * 0.12; rfX = 0.16 - Math.sin(tClock * 2.7) * 0.12;
+      // Cute legs-out sit directly ON TOP of the taskbar line (clearance kept at all scales 0.48x..1.45x!)
+      rootYaw = MODEL_YAW_OFFSET + 0.26; rootY = -0.068; rootZ = 0.04;
+      hipsX = -0.10;
+      lulX = -1.46; rulX = -1.46;
+      lulZ = -0.16; rulZ = 0.16;
+      lllX = 0.16 + Math.sin(tClock * 2.5) * 0.07; rllX = 0.16 - Math.sin(tClock * 2.5) * 0.07;
+      lfX = 0.12 + Math.sin(tClock * 2.5) * 0.10; rfX = 0.12 - Math.sin(tClock * 2.5) * 0.10;
     } else if (state.posture === 'perch') {
       rootYaw = MODEL_YAW_OFFSET; rootY = -0.055; rootZ = 0.045;
       lulX = -1.38; rulX = -1.38;
@@ -2553,14 +2555,14 @@ function animate(nowMs) {
     }
     case 'sit_taskbar': {
       applyPostureBase();
-      spineX = 0.05 + breath * 0.018;
+      spineX = 0.12 + breath * 0.018;
       spineZ = Math.sin(tClock * 0.8) * 0.024;
-      headY = Math.sin(tClock * 0.78) * 0.14;
+      headY = -0.16 + Math.sin(tClock * 0.78) * 0.12;
       headZ = Math.sin(tClock * 0.55) * 0.055;
       headX = state.mood === 'sleepy' ? 0.18 : 0.02;
-      // Cute relaxed hands braced gently beside her hips on the taskbar edge!
-      laX = -0.18; raX = -0.18; laZ = -0.34; raZ = 0.34;
-      lfaX = -0.26; rfaX = -0.26; lhX = 0.18; rhX = 0.18;
+      // Cute relaxed hands resting slightly behind/beside her hips on the taskbar!
+      laX = 0.20; raX = 0.20; laZ = -0.34; raZ = 0.34;
+      lfaX = -0.18; rfaX = -0.18; lhX = 0.24; rhX = 0.24;
       allowCursorTrack = true;
       break;
     }

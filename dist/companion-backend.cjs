@@ -660,7 +660,12 @@ async function callCompanionGemini(ai, systemPrompt, userPrompt, tools, imageBas
         ...(tools ? { tools } : {}),
         ...(model.includes('hydrogen') ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {})
       };
-      const resp = await ai.models.generateContent({ model, contents, config });
+      const genPromise = ai.models.generateContent({ model, contents, config });
+      let timeoutId;
+      const timeoutPromise = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Gemini request timed out after 15s')), 15000);
+      });
+      const resp = await Promise.race([genPromise, timeoutPromise]).finally(() => clearTimeout(timeoutId));
       _lastGoodModel = model;
       return { ok: true, model, response: resp };
     } catch (err) {
@@ -866,6 +871,54 @@ function registerCompanionRoutes(app, deps) {
     hearLog.push({ at: new Date().toISOString(), ...entry });
     if (hearLog.length > 30) hearLog.shift();
   };
+
+  // Structured JSON logging (never logs API keys, raw typed text, or PII)
+  function logEvent(level, event, meta = {}) {
+    try {
+      const payload = JSON.stringify({ ts: new Date().toISOString(), level, event, ...meta });
+      if (level === 'error') console.error(payload);
+      else console.log(payload);
+    } catch {}
+  }
+
+  // Security headers + lightweight sliding-window rate limiter on /api/companion/*
+  const _rateBuckets = new Map();
+  function checkRateLimit(bucket, maxPerWindow, windowMs) {
+    const now = Date.now();
+    const list = (_rateBuckets.get(bucket) || []).filter((t) => now - t < windowMs);
+    if (list.length >= maxPerWindow) return Math.ceil((windowMs - (now - list[0])) / 1000);
+    list.push(now);
+    _rateBuckets.set(bucket, list);
+    return 0;
+  }
+
+  app.use('/api/companion', (req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (req.method === 'POST') res.setHeader('Cache-Control', 'no-store');
+    if (req.path === '/chat' || req.path === '/search-suggest') {
+      const started = Date.now();
+      res.on('finish', () => {
+        logEvent('info', `companion${req.path.replace('/', '_')}`, { status: res.statusCode, latencyMs: Date.now() - started });
+      });
+    }
+    if (req.path === '/chat' && req.method === 'POST') {
+      const retry = checkRateLimit('chat', 25, 60_000);
+      if (retry > 0) {
+        res.setHeader('Retry-After', String(retry));
+        return res.status(429).json({ ok: false, error: 'Too many messages too fast. Try again in a moment.' });
+      }
+    }
+    if (req.path === '/search-suggest' && req.method === 'POST') {
+      const retry = checkRateLimit('search', 12, 60_000);
+      if (retry > 0) {
+        res.setHeader('Retry-After', String(retry));
+        return res.status(429).json({ ok: false, skipped: 'rate_limited' });
+      }
+    }
+    next();
+  });
 
   app.post('/api/companion/debug', (req, res) => { lastDebug = req.body || null; res.json({ ok: true }); });
   app.get('/api/companion/debug', (_req, res) => { res.json({ ok: true, debug: lastDebug }); });

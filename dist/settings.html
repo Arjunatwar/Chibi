@@ -3,136 +3,173 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chibi — Settings</title>
+    <title>Chibi Settings</title>
     <link rel="icon" type="image/png" href="/assets/chibi/icon.png" />
     <style>
       :root {
-        --bg: #0b1020;
-        --panel: #131a30;
-        --panel-2: #18213d;
-        --border: rgba(120, 200, 255, 0.22);
-        --text: #f0f6ff;
-        --muted: #93a7c8;
-        --accent: #4ad6ff;
-        --accent-2: #a076ff;
-        --ok: #3ce096;
-        --warn: #ffbd5a;
-        --err: #ff6b7a;
+        --bg: #f7f4ef;
+        --surface: #ffffff;
+        --linen: #efebe4;
+        --border: #e1d9ce;
+        --border-strong: #cfc4b5;
+        --ink: #1a1715;
+        --muted: #5b524c;
+        --soft: #7f746d;
+        --accent: #d95338;
+        --accent-hover: #be432b;
+        --accent-tint: #fcece8;
+        --teal: #244f5e;
+        --teal-tint: #e6f0f3;
+        --sage: #2f6b4f;
+        --sage-tint: #e5f2eb;
+        --err: #a42c1a;
+        --err-tint: #fdf1ee;
       }
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
         padding: 0;
-        background: radial-gradient(circle at 12% 10%, rgba(74, 214, 255, 0.14), transparent 38%),
-                    radial-gradient(circle at 88% 8%, rgba(160, 118, 255, 0.16), transparent 40%),
-                    var(--bg);
-        color: var(--text);
+        background: var(--bg);
+        color: var(--ink);
         font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
         min-height: 100vh;
+        -webkit-font-smoothing: antialiased;
       }
-      .wrap { max-width: 820px; margin: 0 auto; padding: 22px 24px 36px; }
+      .wrap { max-width: 840px; margin: 0 auto; padding: 22px 24px 40px; }
       header {
         display: flex; align-items: center; justify-content: space-between; gap: 16px;
-        padding: 14px 18px; border-radius: 16px;
-        background: rgba(19, 26, 48, 0.90); border: 1px solid var(--border);
-        margin-bottom: 18px;
+        padding: 14px 18px; border-radius: 12px;
+        background: var(--surface); border: 1px solid var(--border);
+        box-shadow: 0 2px 10px rgba(26, 23, 21, 0.04);
+        margin-bottom: 16px;
       }
       .brand { display: flex; align-items: center; gap: 12px; }
-      .badge {
-        width: 40px; height: 40px; border-radius: 12px;
-        background: linear-gradient(135deg, var(--accent), var(--accent-2));
-        display: grid; place-items: center; font-weight: 800; font-size: 18px; color: #091124;
-      }
-      h1 { margin: 0; font-size: 18px; }
+      h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
       .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-      .pill {
-        padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
-        background: rgba(60, 224, 150, 0.14); color: var(--ok);
-        border: 1px solid rgba(60, 224, 150, 0.38);
+      .status-badge {
+        padding: 5px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
+        letter-spacing: 0.02em;
+        background: var(--sage-tint); color: var(--sage);
+        border: 1px solid rgba(47, 107, 79, 0.30);
       }
-      .pill.warn { background: rgba(255, 189, 90, 0.14); color: var(--warn); border-color: rgba(255, 189, 90, 0.4); }
+      .status-badge.warn {
+        background: var(--accent-tint); color: var(--accent-hover);
+        border-color: rgba(217, 83, 56, 0.32);
+      }
       .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
       @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
       section {
-        background: rgba(19, 26, 48, 0.92); border: 1px solid var(--border);
-        border-radius: 15px; padding: 16px 18px;
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: 12px; padding: 16px 18px;
+        transition: border-color 0.16s ease;
       }
+      section:hover { border-color: var(--border-strong); }
       section.full { grid-column: 1 / -1; }
       h2 {
-        margin: 0 0 12px; font-size: 12.5px; text-transform: uppercase;
-        letter-spacing: 0.7px; color: var(--accent);
+        margin: 0 0 12px; font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.07em; color: var(--teal);
       }
       .row {
-        display: flex; align-items: center; justify-content: space-between; gap: 12px;
-        padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        display: flex; align-items: center; justify-content: space-between; gap: 14px;
+        padding: 9px 0; border-bottom: 1px solid var(--linen);
       }
       .row:last-child { border-bottom: none; padding-bottom: 0; }
-      .row-label { font-size: 13.5px; font-weight: 500; }
-      .row-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.35; }
-      .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+      .row-label { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+      .row-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
+      /* Architectural rounded-rect switches (no 999px pill UI!) */
+      .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
       .switch input { opacity: 0; width: 0; height: 0; }
       .slider {
-        position: absolute; inset: 0; background: #273255; border-radius: 999px;
-        cursor: pointer; transition: background 0.18s ease;
+        position: absolute; inset: 0; background: #ded6ca; border-radius: 6px;
+        border: 1px solid var(--border-strong);
+        cursor: pointer; transition: background 0.16s ease, border-color 0.16s ease;
       }
       .slider::before {
-        content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px;
-        border-radius: 50%; background: #e9f2ff; transition: transform 0.18s ease;
+        content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px;
+        border-radius: 4px; background: #ffffff;
+        box-shadow: 0 1px 2px rgba(26, 23, 21, 0.22);
+        transition: transform 0.16s ease;
       }
-      .switch input:checked + .slider { background: linear-gradient(135deg, var(--accent), var(--accent-2)); }
+      .switch input:checked + .slider { background: var(--accent); border-color: var(--accent-hover); }
       .switch input:checked + .slider::before { transform: translateX(18px); }
+      .switch input:focus-visible + .slider { outline: 2px solid var(--teal); outline-offset: 2px; }
       .input-row { display: flex; gap: 8px; margin-top: 10px; }
       input[type="password"], input[type="text"] {
-        flex: 1; min-width: 0; padding: 8px 11px; border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.15); background: var(--panel-2);
-        color: var(--text); font-size: 13px; outline: none;
+        flex: 1; min-width: 0; padding: 8px 11px; border-radius: 8px;
+        border: 1px solid var(--border-strong); background: var(--bg);
+        color: var(--ink); font-size: 13px; outline: none;
       }
-      input[type="range"] { width: 140px; accent-color: var(--accent); }
+      input[type="password"]:focus, input[type="text"]:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 2px rgba(217, 83, 56, 0.16);
+      }
+      input[type="range"] { width: 136px; accent-color: var(--accent); cursor: pointer; }
       button {
-        padding: 8px 14px; border: none; border-radius: 10px;
-        background: linear-gradient(135deg, var(--accent), var(--accent-2));
-        color: #081020; font-weight: 700; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+        padding: 8px 14px; border: 1px solid var(--accent-hover); border-radius: 8px;
+        background: var(--accent); color: #ffffff;
+        font-weight: 700; font-size: 12.5px; cursor: pointer; white-space: nowrap;
+        transition: background 0.14s ease, border-color 0.14s ease;
       }
+      button:hover { background: var(--accent-hover); }
       button.ghost {
-        background: rgba(255, 255, 255, 0.08); color: var(--text);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: var(--bg); color: var(--ink);
+        border: 1px solid var(--border-strong);
       }
-      a.link { color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
+      button.ghost:hover { background: var(--linen); border-color: var(--ink); }
+      a.link { color: var(--teal); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
       a.link:hover { text-decoration: underline; }
       .msg { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 16px; }
-      .msg.ok { color: var(--ok); }
-      .msg.err { color: var(--err); }
-      .mem-list { max-height: 170px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+      .msg.ok { color: var(--sage); font-weight: 600; }
+      .msg.err { color: var(--err); font-weight: 600; }
+      .mem-list { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
       .mem-item {
         display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 7px 10px; border-radius: 9px; background: var(--panel-2); font-size: 12px;
+        padding: 8px 11px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); font-size: 12.5px;
       }
-      .mem-item span { color: #d8e7ff; }
+      .mem-item span { color: var(--ink); }
+      .empty-state {
+        padding: 12px 14px; border-radius: 8px; border: 1px dashed var(--border-strong);
+        background: var(--bg); font-size: 12px; color: var(--muted);
+      }
+      .skeleton {
+        height: 36px; border-radius: 8px;
+        background: linear-gradient(90deg, #eae4da 25%, #f5f1ea 50%, #eae4da 75%);
+        background-size: 200% 100%;
+        animation: shimmer 1.3s ease-in-out infinite;
+      }
+      @keyframes shimmer {
+        0% { background-position: 200% 0; }
+        100% { background-position: -200% 0; }
+      }
       .toast {
-        position: fixed; right: 20px; bottom: 20px; padding: 10px 14px; border-radius: 12px;
-        background: #182342; border: 1px solid var(--accent); color: var(--text); font-size: 12.5px;
-        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5); opacity: 0; pointer-events: none; transition: opacity 0.2s ease;
+        position: fixed; right: 20px; bottom: 20px; padding: 9px 14px; border-radius: 8px;
+        background: var(--ink); color: #ffffff; font-size: 12.5px; font-weight: 600;
+        box-shadow: 0 12px 28px rgba(26, 23, 21, 0.24); opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
       }
       .toast.show { opacity: 1; }
+      @media (prefers-reduced-motion: reduce) {
+        .skeleton { animation: none; }
+        * { transition: none !important; }
+      }
     </style>
   </head>
   <body>
     <div class="wrap">
       <header>
         <div class="brand">
-          <img src="/assets/chibi/icon.png" alt="Chibi" width="42" height="42" style="width:42px;height:42px;border-radius:10px;display:block;" />
+          <img src="/assets/chibi/icon.png" alt="Chibi" width="42" height="42" style="width:42px;height:42px;border-radius:8px;border:1px solid var(--border);display:block;" />
           <div>
             <h1>Chibi Settings</h1>
-            <div class="sub">Your 3D desktop companion for Windows</div>
+            <div class="sub">Local desktop companion for Windows 10 &amp; 11</div>
           </div>
         </div>
-        <div id="api-pill" class="pill warn">Checking…</div>
+        <div id="api-pill" class="status-badge warn">Checking...</div>
       </header>
 
       <div class="grid">
         <section>
           <h2>Gemini API Key</h2>
-          <div class="row-desc">Used to power Chibi's replies, vision, and voice. <a id="get-key" class="link" href="#">Get a free key →</a></div>
+          <div class="row-desc">Stored locally on your PC. Powers replies, screen vision, and search tips. <a id="get-key" class="link" href="#">Get a free key &rarr;</a></div>
           <div class="input-row">
             <input id="api-key-input" type="password" placeholder="Paste Gemini API key" autocomplete="off" />
             <button id="save-key-btn">Save</button>
@@ -152,7 +189,7 @@
           <div class="row">
             <div>
               <div class="row-label">Spoken Voice Mode</div>
-              <div class="row-desc">Off = quiet text bubbles until you ask her to speak.</div>
+              <div class="row-desc">Off keeps quiet speech bubbles until you ask her to speak.</div>
             </div>
             <label class="switch"><input id="voiceEnabled" type="checkbox" /><span class="slider"></span></label>
           </div>
@@ -171,7 +208,7 @@
             <div class="row">
               <div>
                 <div class="row-label">Pause in Games &amp; Fullscreen</div>
-                <div class="row-desc">Hides Chibi automatically while gaming or watching fullscreen.</div>
+                <div class="row-desc">Hides Chibi automatically during games or fullscreen video.</div>
               </div>
               <label class="switch"><input id="pauseInFullscreen" type="checkbox" /><span class="slider"></span></label>
             </div>
@@ -192,7 +229,7 @@
             <div class="row">
               <div>
                 <div class="row-label">React to Music &amp; Videos</div>
-                <div class="row-desc">Dances to the real beat and style of music; watches videos with you.</div>
+                <div class="row-desc">Dances to music beats; asks before dancing on ambiguous clips.</div>
               </div>
               <label class="switch"><input id="autoMediaReact" type="checkbox" /><span class="slider"></span></label>
             </div>
@@ -213,14 +250,14 @@
             <div class="row">
               <div>
                 <div class="row-label">Play With Desktop Icons</div>
-                <div class="row-desc">Gently nudges icons when you're on the desktop and remembers their spots.</div>
+                <div class="row-desc">Carries icons only on the desktop and remembers original spots.</div>
               </div>
               <label class="switch"><input id="iconPlay" type="checkbox" /><span class="slider"></span></label>
             </div>
             <div class="row">
               <div>
                 <div class="row-label">Size (<span id="scale-val">72%</span>)</div>
-                <div class="row-desc">Tip: scroll the mouse wheel right on Chibi to resize anytime.</div>
+                <div class="row-desc">Scroll the mouse wheel right on Chibi to resize anytime.</div>
               </div>
               <input id="scale" type="range" min="0.48" max="1.45" step="0.02" value="0.72" />
             </div>
@@ -232,14 +269,14 @@
           <div class="row">
             <div>
               <div class="row-label">Location Access</div>
-              <div class="row-desc" id="loc-desc">Off — Chibi asks before checking weather or local info.</div>
+              <div class="row-desc" id="loc-desc">Off. Chibi asks before checking weather or local info.</div>
             </div>
             <label class="switch"><input id="locationEnabled" type="checkbox" /><span class="slider"></span></label>
           </div>
           <div class="row">
             <div>
               <div class="row-label">Direct WhatsApp Send</div>
-              <div class="row-desc">Off = asks once before sending a message for you.</div>
+              <div class="row-desc">Off asks once before sending a message for you.</div>
             </div>
             <label class="switch"><input id="directTextSend" type="checkbox" /><span class="slider"></span></label>
           </div>
@@ -254,12 +291,12 @@
 
         <section>
           <h2>Desktop Icons</h2>
-          <div class="row-desc" id="icons-status">Checking your saved layout…</div>
+          <div class="row-desc" id="icons-status">Checking your saved layout...</div>
           <div class="input-row">
             <button id="icons-save-btn" class="ghost">Save Layout</button>
             <button id="icons-restore-btn">Arrange Back</button>
           </div>
-          <div class="row" style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.06);padding-top:12px;">
+          <div class="row" style="margin-top:10px;border-top:1px solid var(--linen);padding-top:12px;">
             <div>
               <div class="row-label">Welcome Setup</div>
               <div class="row-desc">Replay Chibi's first-run setup screen.</div>
@@ -273,8 +310,8 @@
             <h2 style="margin:0;">Memories</h2>
             <button id="reset-chat-btn" class="ghost">Reset Chat History</button>
           </div>
-          <div class="row-desc" style="margin-top:4px;">Things you've asked Chibi to remember.</div>
-          <div id="mem-list" class="mem-list"></div>
+          <div class="row-desc" style="margin-top:4px;">Facts you have explicitly asked Chibi to remember.</div>
+          <div id="mem-list" class="mem-list"><div class="skeleton"></div></div>
         </section>
       </div>
     </div>
@@ -293,7 +330,11 @@
       }
 
       async function api(url, opts = {}) {
-        const res = await fetch(url, { headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }, ...opts });
+        const res = await fetch(url, {
+          headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
+          signal: AbortSignal.timeout(8000),
+          ...opts
+        });
         return res.json();
       }
 
@@ -320,8 +361,8 @@
             $('scale-val').textContent = Math.round(st.scale * 100) + '%';
           }
           $('loc-desc').textContent = st.locationEnabled
-            ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed — Chibi can check weather & local info.')
-            : 'Off — Chibi asks before checking weather or local info.';
+            ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed. Chibi can check weather and local info.')
+            : 'Off. Chibi asks before checking weather or local info.';
         } catch {}
         if (invoke) {
           try { $('autoStart').checked = Boolean(await invoke('get_auto_start')); } catch {}
@@ -334,8 +375,8 @@
           if ('locationEnabled' in patch && res?.state) {
             const st = res.state;
             $('loc-desc').textContent = st.locationEnabled
-              ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed — Chibi can check weather & local info.')
-              : 'Off — Chibi asks before checking weather or local info.';
+              ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed. Chibi can check weather and local info.')
+              : 'Off. Chibi asks before checking weather or local info.';
           }
           toast('Saved');
         } catch { toast('Could not save setting'); }
@@ -345,16 +386,20 @@
         try {
           const st = await api('/api/companion/icons/status');
           if (!st.ok) { $('icons-status').textContent = 'Desktop icons unavailable.'; return; }
-          const warn = st.autoArrange ? ' (Turn off Auto arrange on Desktop to enable nudging)' : '';
+          const warn = st.autoArrange ? ' (Turn off Auto arrange on Desktop to enable carrying)' : '';
           $('icons-status').textContent = `${st.savedCount} saved positions${warn}`;
-        } catch { $('icons-status').textContent = 'Unavailable.'; }
+        } catch { $('icons-status').textContent = 'Unavailable right now.'; }
       }
 
       async function loadMemories() {
-        const box = $('mem-list'); box.innerHTML = '';
+        const box = $('mem-list'); box.innerHTML = '<div class="skeleton"></div>';
         try {
           const list = await api('/api/memories');
-          if (!Array.isArray(list) || !list.length) { box.innerHTML = '<div class="row-desc">Nothing saved yet.</div>'; return; }
+          box.innerHTML = '';
+          if (!Array.isArray(list) || !list.length) {
+            box.innerHTML = '<div class="empty-state">Nothing saved yet. Tell Chibi "remember that..." when you want her to keep a note.</div>';
+            return;
+          }
           for (const m of list) {
             const row = document.createElement('div'); row.className = 'mem-item';
             const txt = document.createElement('span'); txt.textContent = m.text || '';
@@ -363,7 +408,7 @@
             del.onclick = async () => { await fetch('/api/memories/' + encodeURIComponent(m.id), { method: 'DELETE' }); loadMemories(); };
             row.append(txt, del); box.appendChild(row);
           }
-        } catch { box.innerHTML = '<div class="row-desc">Unable to load memories.</div>'; }
+        } catch { box.innerHTML = '<div class="empty-state">Unable to load memories right now.</div>'; }
       }
 
       for (const id of TOGGLE_IDS) {
@@ -394,37 +439,37 @@
       $('save-key-btn').addEventListener('click', async () => {
         const key = $('api-key-input').value.trim(); const msg = $('api-msg');
         if (!key) { msg.textContent = 'Paste a Gemini API key first.'; msg.className = 'msg err'; return; }
-        msg.textContent = 'Saving…'; msg.className = 'msg';
+        msg.textContent = 'Saving...'; msg.className = 'msg';
         try {
           const out = await api('/api/config/apikey', { method: 'POST', body: JSON.stringify({ apiKey: key }) });
-          if (out.ok) { $('api-key-input').value = ''; msg.textContent = 'Key saved!'; msg.className = 'msg ok'; loadConfig(); }
+          if (out.ok) { $('api-key-input').value = ''; msg.textContent = 'Key saved locally.'; msg.className = 'msg ok'; loadConfig(); }
           else { msg.textContent = out.error || 'Key rejected.'; msg.className = 'msg err'; }
         } catch { msg.textContent = 'Could not save key.'; msg.className = 'msg err'; }
       });
 
       $('spotify-test-btn').addEventListener('click', async () => {
-        $('spotify-status').textContent = 'Checking…';
+        $('spotify-status').textContent = 'Checking...';
         try {
           const r = await api('/api/connections/spotify/test', { method: 'POST' });
-          $('spotify-status').textContent = r.ok ? 'Spotify is ready!' : 'Spotify not found.';
+          $('spotify-status').textContent = r.ok ? 'Spotify is ready.' : 'Spotify not found.';
         } catch { $('spotify-status').textContent = 'Could not check Spotify.'; }
       });
 
       $('icons-save-btn').addEventListener('click', async () => {
         const r = await api('/api/companion/icons/snapshot', { method: 'POST', body: JSON.stringify({ force: true }) });
-        toast(r.ok ? `Saved ${r.saved} icons!` : (r.error || 'Failed'));
+        toast(r.ok ? `Saved ${r.saved} icons` : (r.error || 'Failed'));
         loadIconsStatus();
       });
 
       $('icons-restore-btn').addEventListener('click', async () => {
         const r = await api('/api/companion/icons/restore', { method: 'POST' });
-        toast(r.ok ? (r.alreadyNeat ? 'Already neatly arranged!' : `Put ${r.restored} icon(s) back!`) : (r.error || 'Failed'));
+        toast(r.ok ? (r.alreadyNeat ? 'Already neatly arranged' : `Restored ${r.restored} icon(s)`) : (r.error || 'Failed'));
         loadIconsStatus();
       });
 
       $('reset-chat-btn').addEventListener('click', async () => {
         const r = await api('/api/companion/reset-legacy-memories', { method: 'POST' });
-        toast(r.ok ? 'Chat history reset!' : 'Could not reset');
+        toast(r.ok ? 'Chat history reset' : 'Could not reset');
         loadMemories();
       });
 
