@@ -1621,9 +1621,6 @@ function openMenu(clientX, clientY) {
 
   for (const item of [
     ['💬 Chat', () => openChat()],
-    state.posture === 'taskbar_sit'
-      ? ['🧍 Stand Up', () => standUp(false, PRIO.USER)]
-      : ['🪑 Sit on Taskbar', () => sitTaskbar(false, 0, PRIO.USER)],
     'size',
     [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => (state.voiceEnabled ? stopVoice() : startVoice())],
     'hr',
