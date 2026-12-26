@@ -954,14 +954,14 @@ function startRagdoll(opts = {}) {
   state.vy = vy;
   if (thrown || angry) {
     if (thrown) {
-    state.angryUntil = performance.now() + 42000;
-    state.angryPranksLeft = 2;
-    state.nextAngryPrankAt = performance.now() + 5600;
-  } else if (angry) {
-    state.angryUntil = performance.now() + 34000;
-    state.angryPranksLeft = 1;
-    state.nextAngryPrankAt = performance.now() + 5200;
-  }
+      state.angryUntil = performance.now() + 34000;
+      // Only occasionally (30%) pulls 1 prank on a throw — never every single time!
+      state.angryPranksLeft = Math.random() < 0.30 ? 1 : 0;
+      state.nextAngryPrankAt = performance.now() + 7000;
+    } else if (angry) {
+      state.angryUntil = performance.now() + 24000;
+      state.angryPranksLeft = 0;
+    }
     setMood('angry', thrown ? 20000 : 14000);
   }
 }
@@ -987,9 +987,8 @@ function calmDownFromAngry(sayLine = 'Okay, okay... apology accepted!') {
 }
 
 function triggerAngryFall(reasonLine = null) {
-  state.angryUntil = performance.now() + 34000;
-  state.angryPranksLeft = 1;
-  state.nextAngryPrankAt = performance.now() + 5200;
+  state.angryUntil = performance.now() + 24000;
+  state.angryPranksLeft = 0;
   if (state.fallMode === 'angry' && state.anim === 'fall') return;
   clearAnchor();
   state.climbTarget = null; state.hopDown = null; state.queuedAction = null;
@@ -1163,9 +1162,10 @@ async function pollWindows() {
       state.seenHwnds = currentSet;
     } else {
       const now = performance.now();
-      const canAutoClimb = state.autoClimb && state.animPriority === PRIO.REST && state.posture === 'floor' &&
+      const canAutoClimb = state.autoClimb && state.animPriority <= PRIO.AUTO &&
+        (state.posture === 'floor' || state.posture === 'taskbar_sit') &&
         !state.isDragging && !state.chatOpen && !state.menuOpen && !state.movieMode &&
-        (now - state.lastAutoClimbAt > 14000);
+        (now - state.lastAutoClimbAt > 9000);
       if (canAutoClimb) {
         const freshWin = list.find((w) => !state.seenHwnds.has(w.hwnd) && isClimbableWindowed(w));
         if (freshWin) climbWindow(freshWin, 'Ooh, new window! Climbing up~', PRIO.AUTO);
@@ -1469,36 +1469,48 @@ async function pollTelemetry() {
       };
 
       const dtSec = Math.max(0.016, (now - (state.prevCursorAt || now)) / 1000);
-      const speed = state.prevCursorAt ? Math.hypot(cx - state.prevCursorX, cy - state.prevCursorY) / dtSec : 0;
+      const stepDist = state.prevCursorAt ? Math.hypot(cx - state.prevCursorX, cy - state.prevCursorY) : 0;
+      const speed = stepDist / dtSec;
       const moveX = cx - state.prevCursorX;
       state.prevCursorX = cx; state.prevCursorY = cy; state.prevCursorAt = now;
 
-      // Track real click bursts (privacy-safe click_seq counter from Rust!)
+      // Welcome back after mouse sat idle > 25s
+      if (stepDist > 12) {
+        if (state.lastCursorMoveAt && now - state.lastCursorMoveAt > 25000 && now > (state.cursorReturnCooldownAt || 0) && state.animPriority <= PRIO.AUTO) {
+          state.cursorReturnCooldownAt = now + 60000;
+          glanceAt(2200);
+          setMood('curious', 8000);
+          showBubble(pick(['Oh, you’re back! What are we doing?', 'Hey, welcome back! Need anything?']), 'curious', '👋', 3000);
+        }
+        state.lastCursorMoveAt = now;
+      }
+
+      // Track real click bursts anywhere on screen (privacy-safe click_seq counter from Rust!)
       if (typeof t.click_seq === 'number') {
         if (state.lastClickSeq < 0) state.lastClickSeq = t.click_seq;
         else if (t.click_seq !== state.lastClickSeq) {
           const delta = Math.max(1, (t.click_seq - state.lastClickSeq) >>> 0);
           state.lastClickSeq = t.click_seq;
           for (let k = 0; k < Math.min(delta, 4); k++) state.clickTimes.push(now);
-          state.clickTimes = state.clickTimes.filter((ts) => now - ts < 1600);
-          if (dist < 190) glanceAt(1400);
-          if (state.clickTimes.length >= 5 && now > state.clickBurstCooldownAt && state.animPriority <= PRIO.AUTO) {
+          state.clickTimes = state.clickTimes.filter((ts) => now - ts < 2200);
+          glanceAt(1400);
+          if (state.clickTimes.length >= 4 && now > state.clickBurstCooldownAt && state.animPriority <= PRIO.AUTO) {
             state.clickTimes = [];
-            state.clickBurstCooldownAt = now + 22000;
-            glanceAt(2200);
+            state.clickBurstCooldownAt = now + 18000;
+            glanceAt(2400);
             setMood('curious', 8000);
-            showBubble(pick(['Click click click! Busy clicking?', 'Whoa, rapid clicking!']), 'curious', '🖱️', 2800);
+            showBubble(pick(['Whoa, clicking fast! What are you working on?', 'Click click click! Everything okay over there?', 'Busy clicking! Playing or fixing something?']), 'curious', '🖱️', 3200);
           }
         }
       }
 
-      // Dragging something near her
+      // Dragging / moving windows or files anywhere on screen
       if (t.lbtn_down && !state.isDragging) {
         if (!state.dragWatchDist) { state.dragStartX = cx; state.dragStartY = cy; state.dragWatchDist = 1; }
-        else if (dist < 260 && Math.hypot(cx - state.dragStartX, cy - state.dragStartY) > 130 && now > state.dragReactCooldownAt && state.animPriority <= PRIO.AUTO) {
-          state.dragReactCooldownAt = now + 20000;
-          glanceAt(2200);
-          showBubble(pick(['Ooh, moving stuff around?', 'Reorganizing things?']), 'curious', '👀', 2800);
+        else if (Math.hypot(cx - state.dragStartX, cy - state.dragStartY) > 160 && now > state.dragReactCooldownAt && state.animPriority <= PRIO.AUTO) {
+          state.dragReactCooldownAt = now + 22000;
+          glanceAt(2400);
+          showBubble(pick(['Ooh, dragging something around? Need a hand?', 'Moving stuff around? What are you organizing?', 'Rearranging things over there?']), 'curious', '👀', 3200);
         }
       } else {
         state.dragWatchDist = 0;
@@ -1506,12 +1518,12 @@ async function pollTelemetry() {
 
       // Mouse-shake dizzy removed — Chibi only gets dizzy when you actually grab & shake HER!
 
-      // Fast swoosh right past Chibi
-      if (speed > 1350 && dist < 155 && now > state.swooshCooldownAt && state.animPriority <= PRIO.AUTO) {
-        state.swooshCooldownAt = now + 8500;
-        glanceAt(1900);
+      // Fast swoosh across the screen or right past Chibi
+      if (((speed > 950 && dist < 220) || speed > 1800) && now > state.swooshCooldownAt && state.animPriority <= PRIO.AUTO) {
+        state.swooshCooldownAt = now + 16000;
+        glanceAt(2000);
         setMood('curious', 8000);
-        showBubble(pick(['Whoa! Fast mouse! 💨', 'Ack, zoomed right past me!']), 'curious', '💨', 2400);
+        showBubble(pick(['Whoa, zooming around fast! Playing or working?', 'Fast mouse! Where are you rushing to?', 'Ack, zoomed right past me!']), 'curious', '💨', 2800);
         spawnParticles(['❗'], 1);
       }
 
@@ -1535,11 +1547,11 @@ async function pollTelemetry() {
             spawnParticles(['💖', '✨'], 3);
             if (state.posture === 'floor') startAnim('jump_happy', 1500, PRIO.AUTO, false);
           }
-        } else if (now - state.hoverStartAt > 1650 && now > state.hoverCooldownAt) {
-          state.hoverCooldownAt = now + 16000;
+        } else if (now - state.hoverStartAt > 1200 && now > state.hoverCooldownAt) {
+          state.hoverCooldownAt = now + 14000;
           glanceAt(2400);
           setMood('curious', 7000);
-          showBubble(pick(['Hm? Wanna poke me or chat?', 'Hey! What are you pointing at?']), 'curious', '', 2600);
+          showBubble(pick(['Hey! Wanna chat or ask me something?', 'What are you pointing at?', 'Hm? Need a hand?']), 'curious', '👀', 2800);
         }
       } else {
         state.hoverStartAt = 0;
@@ -1617,14 +1629,17 @@ async function startWakeWordListener() {
       hearBusy = true; micStatus.clipsSent += 1; pushMicDiag();
       const followUpActive = performance.now() < state.followUpUntil;
       if (followUpActive) showBubble('Listening…', 'listen', '👂', 3600);
+      const ctrl = new AbortController();
+      const abortTimer = setTimeout(() => ctrl.abort(), 11000);
       try {
         const resp = await fetch(`${API_BASE}/api/companion/hear`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive })
+          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive }),
+          signal: ctrl.signal
         });
         const data = await resp.json();
         if (!data?.empty) applyBackendReply(data, data.transcript);
-      } catch {} finally { hearBusy = false; }
+      } catch {} finally { clearTimeout(abortTimer); hearBusy = false; }
     };
 
     proc.onaudioprocess = (e) => {
@@ -1639,17 +1654,17 @@ async function startWakeWordListener() {
       if (now - lastDiagAt > 2500) { lastDiagAt = now; pushMicDiag(); }
 
       if (!speaking) {
-        if (rms < 0.020) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
+        if (rms < 0.018) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
         preRoll.push(copy); if (preRoll.length > 8) preRoll.shift();
-        const startThresh = Math.max(0.014, noiseFloor * 2.8);
+        const startThresh = Math.max(0.011, noiseFloor * 2.5);
         if (rms > startThresh) { speaking = true; speechStart = now; silenceStart = 0; chunks = [...preRoll]; preRoll = []; }
       } else {
         chunks.push(copy);
-        const overMax = now - speechStart > 8000;
-        const stopThresh = Math.max(0.008, noiseFloor * 1.9);
+        const overMax = now - speechStart > 4500;
+        const stopThresh = Math.max(0.007, noiseFloor * 1.7);
         if (rms < stopThresh) {
           if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 680 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
+          if (now - silenceStart > 520 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
         } else {
           silenceStart = 0;
           if (overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
@@ -1987,12 +2002,16 @@ function pickAutonomousActivity(now) {
     return;
   }
 
-  // Sitting right on the taskbar edge: stay cozy, occasionally read (if not watching), or stand up!
+  // Sitting right on the taskbar edge: stay cozy, climb windowed tabs regularly, read, or stand up!
   if (state.posture === 'taskbar_sit') {
     const r = Math.random();
-    if (r < 0.35 && state.mediaKind !== 'video' && state.mediaKind !== 'ask') readBook(false, PRIO.AUTO);
-    else if (r > 0.72) standUp(true, PRIO.AUTO);
-    state.idleNextAt = now + 16000 + Math.random() * 9000;
+    if (state.autoClimb && r < 0.42 && climbRandomTab()) {
+      state.idleNextAt = now + 22000 + Math.random() * 8000;
+      return;
+    }
+    if (r < 0.66 && state.mediaKind !== 'video' && state.mediaKind !== 'ask') readBook(false, PRIO.AUTO);
+    else if (r > 0.78) standUp(true, PRIO.AUTO);
+    state.idleNextAt = now + 14000 + Math.random() * 8000;
     return;
   }
 
@@ -2009,16 +2028,16 @@ function pickAutonomousActivity(now) {
     state.idleNextAt = now + 22000;
     return;
   }
-  if (state.autoClimb && r < 0.28 && climbRandomTab()) {
-    state.idleNextAt = now + 24000 + Math.random() * 10000;
+  if (state.autoClimb && r < 0.46 && climbRandomTab()) {
+    state.idleNextAt = now + 22000 + Math.random() * 8000;
     return;
   }
-  if (r < 0.46) {
+  if (r < 0.64) {
     sitTaskbar(true, 0, PRIO.AUTO);
-    state.idleNextAt = now + 18000 + Math.random() * 8000;
+    state.idleNextAt = now + 14000 + Math.random() * 7000;
     return;
   }
-  if (r < 0.62) {
+  if (r < 0.74) {
     readBook(false, PRIO.AUTO);
     state.idleNextAt = now + 20000;
     return;
@@ -2149,6 +2168,24 @@ async function pollMedia() {
       if (state.anim === 'dance_music' || state.anim === 'read_book') {
         startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
       }
+      if (state.mediaKind === 'video') {
+        const vk = state.mediaKey || state.mediaTitle || '';
+        if (!state.askedVideoKeys) state.askedVideoKeys = new Set();
+        if (vk && !state.askedVideoKeys.has(vk)) {
+          if (!state.videoOfferKey || state.videoOfferKey !== vk) {
+            state.videoOfferKey = vk;
+            state.videoOfferAt = performance.now() + 9000;
+          } else if (performance.now() >= state.videoOfferAt && !state.isDragging && !state.chatOpen && state.animPriority <= PRIO.AUTO) {
+            state.askedVideoKeys.add(vk);
+            if (state.askedVideoKeys.size > 80) state.askedVideoKeys.clear();
+            state.followUpUntil = performance.now() + 18000;
+            setMood('curious', 12000);
+            showBubble('Want a review of this video, or info about someone in it?', 'curious', '🎬', 5200);
+          }
+        }
+      } else {
+        state.videoOfferKey = '';
+      }
       if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && state.animPriority <= PRIO.AUTO && !state.isDragging) {
         sitChair(false, true, 0, PRIO.AUTO);
       }
@@ -2246,10 +2283,8 @@ function animate(nowMs) {
       showBubble('Hmph! Going to hide your tab!', 'angry', '💢', 2400);
       spawnParticles(['💢'], 2);
       startAnim('climb_up', 0, PRIO.TRANS, true);
-    } else if (state.onDesktop) {
-      void playIconsNow(2);
-      showBubble('Hmph! Moving your icons since you made me mad!', 'angry', '💢', 3400);
     }
+    // Never displace desktop icons just for being angry (only calm idle or explicit ask moves icons!)
   }
 
   // --- Spatial State 0A: Angry Tab Minimize Prank (flies/climbs to top-right -> slaps minimize!) ---

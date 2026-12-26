@@ -12,12 +12,14 @@ const READ_BOOK_PATTERN = /\b(read\s+(?:a\s+)?book|open\s+(?:your\s+)?book|readi
 const STAND_PATTERN = /\b(stand up|get up|come down|come here|walk around|off the chair|khade?\s*ho|utho|neeche\s*aao|chalo)\b/i;
 const VOICE_ON_PATTERN = /\b(speak|talk to me|turn on voice|voice on|unmute|use voice|say it aloud|bol(?:o|na)?|sunao)\b/i;
 const VOICE_OFF_PATTERN = /\b(be quiet|mute|voice off|turn off voice|text only|silent mode|don'?t speak|stop talking|chup raho|quiet mode)\b/i;
-const WAKE_WORD_RE = /\b(?:hey\s+|hi\s+|ok(?:ay)?\s+|suno\s+)?(chibi|chiby|chibby|chi[\s\-]+bi)\b[\s,.:!?-]*/i;
+const WAKE_WORD_RE = /\b(?:hey\s+|hi\s+|ok(?:ay)?\s+|suno\s+)?(chibi|chiby|chibby|chibbi|chibie|chivi|chivee|cheebi|cheebee|chibee|shibi|sheebi|chi[\s\-]+bi|chee[\s\-]+bee|tibi|chib)\b[\s,.:!?-]*/i;
 const PLAY_PATTERN = /\b(play around|do a trick|dance|spin|twirl|wave|say hi|jump|stretch|have fun|show off)\b/i;
 const PLAY_ICONS_PATTERN = /\b(play\s+with\s+(?:my\s+|the\s+)?icons|mess\s+with\s+(?:my\s+|the\s+)?icons|move\s+(?:my\s+|the\s+)?icons|shuffle\s+(?:my\s+|the\s+)?icons|nudge\s+(?:an?\s+)?icon|icons?\s+se\s+khel)/i;
 const RESTORE_ICONS_PATTERN = /\b(arrange\s+(?:my\s+|the\s+)?icons(?:\s+back)?|restore\s+(?:my\s+|the\s+)?icons|put\s+(?:my\s+|the\s+)?icons\s+back|reset\s+(?:my\s+|the\s+)?icons|fix\s+(?:my\s+|the\s+)?icons|icons?\s+(?:ko\s+)?wapas\s+rakh|icons?\s+arrange)/i;
 const SAVE_ICONS_PATTERN = /\b(save\s+(?:my\s+|the\s+)?icon(?:s|\s+positions|\s+layout)|remember\s+(?:my\s+|the\s+)?icon(?:s|\s+positions|\s+locations))/i;
-const SCREEN_VISUAL_RE = /\b(where\s+is|can\s+you\s+see|look\s+at\s+(?:my\s+)?screen|what(?:'s|\s+is)\s+on\s+(?:my\s+)?screen|find\s+the\s+.+button|search\s+button|what\s+error|read\s+this|see\s+my\s+screen|see\s+this)\b/i;
+const SCREEN_VISUAL_RE = /\b(where\s+is|can\s+you\s+see|look\s+at\s+(?:my\s+)?screen|what(?:'s|\s+is)\s+on\s+(?:my\s+)?screen|find\s+the\s+.+button|search\s+button|what\s+error|read\s+this|see\s+my\s+screen|see\s+this|who(?:'s|\s+is)\s+(?:in\s+this|on\s+screen|this\s+person|that\s+person))\b/i;
+const VIDEO_REVIEW_RE = /\b(review\s+(?:this|the)\s+video|what\s+do\s+you\s+think\s+(?:of|about)\s+(?:this|the)\s+video|thoughts\s+on\s+(?:this|the)\s+video|tell\s+me\s+about\s+(?:this|the)\s+video|how\s+is\s+(?:this|the)\s+video|rate\s+(?:this|the)\s+video|summarize\s+(?:this|the)\s+video|what(?:'s|\s+is)\s+this\s+video\s+about)\b/i;
+const PERSON_INFO_RE = /\b(who(?:'s|\s+is)\s+(?:this|that|he|she|the\s+person|the\s+guy|the\s+girl|the\s+actor|the\s+singer|the\s+creator|in\s+this\s+video|on\s+screen)|tell\s+me\s+about\s+(?:this|that|the)\s+(?:person|guy|girl|actor|actress|artist|singer|creator|youtuber)|know\s+about\s+(?:this|that)\s+person)\b/i;
 const LOCATION_WEATHER_RE = /\b(weather|temperature|temp\s+outside|forecast|rain(?:ing)?|humidity|my\s+location|where\s+am\s+i|near\s+me|sunrise|sunset|how\s+hot|how\s+cold|mausam|barish|garmi|sardi)\b/i;
 const EXPLICIT_CITY_RE = /\b(?:weather|temperature|forecast|mausam|temp)\s+(?:in|at|for|of)\s+([a-zA-Z\s]{2,32})/i;
 
@@ -1222,31 +1224,32 @@ function registerCompanionRoutes(app, deps) {
 
   async function handleCompanionTurn(text, history) {
     // 0. Pending location permission consent!
-    // 0A. Pending "video or music?" reply handler!
-    if (pendingMediaAsk) {
-      if (Date.now() > pendingMediaAsk.expiresAt) {
+    // 0A. Pending OR live "video or music?" override handler!
+    {
+      const isMusicAns = /\b(music|song|songs|gaana|gana|track|album|beat|dance|nach|listen|listening|audio)\b/i.test(text) && !/\b(not music|no music|not a song|video)\b/i.test(text);
+      const isVideoAns = /\b(video|watching|watch|movie|film|show|episode|vlog|tutorial|podcast|lecture|reel|clip|documentary|series|stream|youtube video)\b/i.test(text) && !/\b(music video|video song)\b/i.test(text);
+      const explicitMediaSwitch = /\b(?:this is|it'?s|its|that'?s|thats|ye|yeh)\s+(?:a\s+)?(?:music|song|gaana|video|movie)\b|\b(?:dance to this|not music|not a song)\b/i.test(text);
+      const livePlaying = gsmtcState.hasSession && /playing/i.test(gsmtcState.status);
+      const activeAsk = pendingMediaAsk && Date.now() <= pendingMediaAsk.expiresAt ? pendingMediaAsk : null;
+      if (pendingMediaAsk && !activeAsk) pendingMediaAsk = null;
+      if ((activeAsk && (isMusicAns || isVideoAns)) || (!activeAsk && livePlaying && explicitMediaSwitch && (isMusicAns || isVideoAns))) {
+        const choice = isMusicAns ? 'music' : 'video';
+        const rawKey = activeAsk ? activeAsk.rawKey : `${gsmtcState.app}|${gsmtcState.title}|${gsmtcState.artist}`;
+        const title = activeAsk ? activeAsk.title : (gsmtcState.title || 'that');
         pendingMediaAsk = null;
-      } else {
-        const isMusicAns = /\b(music|song|songs|gaana|gana|track|album|beat|dance|nach|listen|listening|audio)\b/i.test(text) && !/\b(not music|no music|not a song|video)\b/i.test(text);
-        const isVideoAns = /\b(video|watching|watch|movie|film|show|episode|vlog|tutorial|podcast|lecture|reel|clip|documentary|series|stream|youtube video)\b/i.test(text) && !/\b(music video|video song)\b/i.test(text);
-        if (isMusicAns || isVideoAns) {
-          const choice = isMusicAns ? 'music' : 'video';
-          const { rawKey, title } = pendingMediaAsk;
-          pendingMediaAsk = null;
-          mediaOverrides.set(rawKey, choice);
-          while (mediaOverrides.size > 120) mediaOverrides.delete(mediaOverrides.keys().next().value);
-          const reply = choice === 'music'
-            ? `Got it, vibing to "${title.slice(0, 28)}"!`
-            : `Okay, watching "${title.slice(0, 28)}" with you!`;
-          rememberReply(reply);
-          return {
-            ok: true, transcript: text, reply,
-            emotion: 'happy', animation: choice === 'music' ? 'dance_music' : 'sit_chair',
-            bubbleEmoji: choice === 'music' ? '🎶' : '🍿', targetX: null,
-            voiceToggle: null, speak: readState().voiceEnabled,
-            actions: [{ tool: 'mediaChoice', args: { choice, rawKey }, ok: true, summary: reply }]
-          };
-        }
+        mediaOverrides.set(rawKey, choice);
+        while (mediaOverrides.size > 120) mediaOverrides.delete(mediaOverrides.keys().next().value);
+        const reply = choice === 'music'
+          ? `Got it, vibing to "${title.slice(0, 28)}"!`
+          : `Okay, watching "${title.slice(0, 28)}" with you!`;
+        rememberReply(reply);
+        return {
+          ok: true, transcript: text, reply,
+          emotion: 'happy', animation: choice === 'music' ? 'dance_music' : 'sit_chair',
+          bubbleEmoji: choice === 'music' ? '🎶' : '🍿', targetX: null,
+          voiceToggle: null, speak: readState().voiceEnabled,
+          actions: [{ tool: 'mediaChoice', args: { choice, rawKey }, ok: true, summary: reply }]
+        };
       }
     }
 
@@ -1507,6 +1510,34 @@ function registerCompanionRoutes(app, deps) {
       };
     }
 
+    const isVideoReview = VIDEO_REVIEW_RE.test(text);
+    const isPersonInfo = PERSON_INFO_RE.test(text);
+    if (isVideoReview || isPersonInfo) {
+      const apiKeyNow = getGeminiApiKey();
+      if (!apiKeyNow) return { ok: false, error: 'Add a Gemini API key in Settings first!' };
+      let shotB64 = null;
+      try {
+        const cap = await executeDesktopTool('viewScreen', { max_dim: 1280, quality: 75 });
+        if (cap?.ok && cap.data_base64) shotB64 = cap.data_base64;
+      } catch {}
+      const titleHint = gsmtcState.hasSession && gsmtcState.title ? `Playing: "${gsmtcState.title}"${gsmtcState.artist ? ` by ${gsmtcState.artist}` : ''} (${gsmtcState.app || 'app'}).` : '';
+      const aiV = new GoogleGenAI({ apiKey: apiKeyNow });
+      const askPrompt = isPersonInfo
+        ? `${titleHint} User asked: "${text}". Look at the screenshot carefully. Identify who appears on screen ONLY if clearly recognizable or named in the visible title/text; otherwise honestly say you are not certain and ask if they want to tell you their name or show a clearer title. Keep it playful, concise (1-2 short sentences, no markdown).`
+        : `${titleHint} User asked: "${text}". Look at the screenshot and give a natural, quick, honest 1-2 sentence review/reaction to the ongoing video, then ask briefly if they want to know about someone in it! No markdown or asterisks.`;
+      const rV = await callCompanionGemini(aiV, 'You are Chibi, a cute, lively youthful feminine 3D desktop companion. Give concise, natural one-to-two-sentence bubble replies with zero markdown.', askPrompt, null, shotB64);
+      const replyText = rV.ok ? String(rV.response?.text || '').replace(/[*_"`]/g, '').trim() : '';
+      if (replyText) {
+        rememberReply(replyText);
+        return {
+          ok: true, transcript: text, reply: replyText.slice(0, 220),
+          emotion: 'curious', animation: 'nod', bubbleEmoji: isPersonInfo ? '👀' : '🎬',
+          targetX: null, voiceToggle: null, speak: readState().voiceEnabled,
+          followUpSeconds: 10, actions: [{ tool: 'viewScreen', args: { max_dim: 1280 }, ok: Boolean(shotB64), summary: isPersonInfo ? 'person info' : 'video review' }]
+        };
+      }
+    }
+
     const moodHint = detectUserMood(text);
     let voiceToggle = moodHint?.voiceToggle || null;
     if (voiceToggle === 'on') writeState({ voiceEnabled: true });
@@ -1558,7 +1589,7 @@ function registerCompanionRoutes(app, deps) {
       'Give concise, playful, natural ONE-sentence speech-bubble replies (under 18 words). No markdown asterisks (*), no bullet lists, and NEVER give unsolicited advice or suggestions unless the user actually asks for one.',
       'ALWAYS vary your phrasing naturally — never recycle the same catchphrase, greeting, or sentence structure twice in a row.',
       recentReplies.length ? `Do NOT repeat or closely paraphrase any of your recent lines: ${recentReplies.slice(-6).map((s) => `"${s}"`).join(' | ')}` : '',
-      'When the user asks where a button is (like Search, Send, Close) or asks what is on their screen, call viewScreen first to actually SEE the screenshot before answering — never say you cannot see the screen without looking first!',
+      'When the user asks where a button is (like Search, Send, Close), asks for a review of the ongoing video, asks who is on screen, or asks what is on their screen, call viewScreen first to actually SEE the screenshot before answering — never say you cannot see the screen without looking first!',
       'When the user asks about weather/location without naming a city, call getWeatherAndLocation (it handles permission cleanly).',
       'When the user asks you to type something, call typeText directly. When asked to press Enter, call pressKey(key="enter"). When asked to text/message someone, call sendTextMessage directly.',
       'Execute searchWeb/searchYouTube/openWebsite/openApplication ONLY when explicitly asked in this message. Never trigger tools on random ambient speech or lecture sentences.',
@@ -1987,17 +2018,11 @@ try {
           (!isChannelVideo && !hasVideoCue && STRONG_MUSIC_ARTIST_RE.test(label));
         if (hasStrongMusic) {
           kind = 'music';
-        } else if (hasVideoCue || isChannelVideo) {
-          // Obvious normal video (trailers, coding/LLM videos, tutorials, gameplay, movies, podcasts, vlogs):
-          // Treat straight as video — no dancing and no unnecessary popup!
-          kind = 'video';
         } else {
-          // Truly ambiguous browser media (neither clear music nor clear video):
-          // Stay calm (never dance) and ask ONCE: "video or music?"
-          kind = 'ask';
-          suggestedKind = 'video';
-          needsAsk = true;
-          pendingMediaAsk = { rawKey, title: title || 'that', expiresAt: Date.now() + 90000 };
+          // Default browser/YouTube clips cleanly to video (NO annoying "video or music?" popup!).
+          // User can always say "Chibi, this is music" anytime to switch & remember it as music.
+          kind = 'video';
+          needsAsk = false;
         }
       }
     } else if (!playing && pendingMediaAsk && (!s.hasSession || pendingMediaAsk.rawKey !== rawKey)) {
@@ -2119,6 +2144,40 @@ try {
     }
   });
 
+  const _sttModelCooldown = new Map();
+  let _lastGoodSttModel = null;
+
+  function runOfflineWakeCheck(audioBase64) {
+    return new Promise((resolve) => {
+      if (!audioBase64 || audioBase64.length > 140000) return resolve(false);
+      const tmpWav = path.join(require('node:os').tmpdir(), `chibi_wake_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.wav`);
+      try {
+        fs.writeFileSync(tmpWav, Buffer.from(audioBase64, 'base64'));
+      } catch {
+        return resolve(false);
+      }
+      const psScript = [
+        'Add-Type -AssemblyName System.Speech',
+        '$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()',
+        'if ($recs.Count -eq 0) { Write-Output "NONE"; exit 0 }',
+        '$eng = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
+        '$choices = New-Object System.Speech.Recognition.Choices @("Chibi","Hey Chibi","Hi Chibi","OK Chibi","Chibi Chibi")',
+        '$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices)',
+        '$gb.Culture = $recs[0].Culture',
+        '$eng.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb)))',
+        `$eng.SetInputToWaveFile('${tmpWav.replace(/'/g, "''")}')`,
+        '$r = $eng.Recognize()',
+        '$eng.Dispose()',
+        'if ($r -and $r.Confidence -ge 0.62) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }'
+      ].join('; ');
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true, timeout: 4500 }, (_err, stdout) => {
+        try { fs.unlinkSync(tmpWav); } catch {}
+        const out = String(stdout || '').trim();
+        resolve(out.startsWith('MATCH:'));
+      });
+    });
+  }
+
   app.post('/api/companion/hear', async (req, res) => {
     const audioBase64 = String(req.body?.audio || '').trim();
     const mimeType = String(req.body?.mimeType || 'audio/wav');
@@ -2133,36 +2192,78 @@ try {
     if (!apiKey) return res.status(400).json({ ok: false, error: 'Add a Gemini API key in Settings first!' });
     try {
       const ai = new GoogleGenAI({ apiKey });
+      const baseSttModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+      const nowMs = Date.now();
+      const ordered = [];
+      if (_lastGoodSttModel && (_sttModelCooldown.get(_lastGoodSttModel) || 0) <= nowMs) ordered.push(_lastGoodSttModel);
+      for (const m of baseSttModels) {
+        if (!ordered.includes(m) && (_sttModelCooldown.get(m) || 0) <= nowMs) ordered.push(m);
+      }
+      const sttModels = ordered.length ? ordered : baseSttModels.slice(0, 2);
       let tr = null;
       let lastErr = null;
-      for (const sttModel of ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen']) {
+      for (const sttModel of sttModels) {
+        let timeoutId;
         try {
-          tr = await ai.models.generateContent({
+          const genPromise = ai.models.generateContent({
             model: sttModel,
             contents: [
               {
                 role: 'user',
                 parts: [
                   { inlineData: { mimeType, data: audioBase64 } },
-                  { text: 'Transcribe strictly and faithfully what is clearly spoken in English or Hinglish. Do NOT guess, invent, or force the word "Chibi" unless the speaker literally pronounced "chee-bee". Return ONLY the exact spoken words. If there is only silence, noise, or background music with no clear speech, return EMPTY.' }
+                  { text: 'Transcribe what is spoken in English or Hinglish. Note: the assistant wake word is "Chibi" (pronounced "chee-bee"). Return ONLY the exact spoken words. Return EMPTY only if there is silence or non-speech noise.' }
                 ]
               }
             ],
             config: {
               temperature: 0.0,
-              maxOutputTokens: sttModel.includes('hydrogen') ? 320 : 100,
+              maxOutputTokens: sttModel.includes('hydrogen') ? 256 : 80,
               ...(sttModel.includes('hydrogen') ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {})
             }
           });
-          if (tr) break;
-        } catch (e) { lastErr = e; }
+          const timeoutPromise = new Promise((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error(`STT timeout ${sttModel}`)), 5500);
+          });
+          tr = await Promise.race([genPromise, timeoutPromise]).finally(() => clearTimeout(timeoutId));
+          if (tr) {
+            _lastGoodSttModel = sttModel;
+            break;
+          }
+        } catch (e) {
+          clearTimeout(timeoutId);
+          lastErr = e;
+          const msg = String(e?.message || e);
+          if (/503|UNAVAILABLE|429|quota|RESOURCE_EXHAUSTED|timeout/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 90_000);
+          else if (/404|NOT_FOUND|deprecated/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 600_000);
+        }
       }
       if (!tr) {
+        const offlineWake = await runOfflineWakeCheck(audioBase64);
+        if (offlineWake) {
+          pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
+          return res.json({
+            ok: true, wakeOnly: true, transcript: 'Chibi',
+            reply: pickFresh('wake', WAKE_ONLY_LINES),
+            emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
+            followUpSeconds: 8, speak: readState().voiceEnabled, actions: []
+          });
+        }
         pushHearLog({ status: 'stt_error', error: String(lastErr?.message || lastErr || 'unavailable'), wavLen: audioBase64.length });
         return res.json({ ok: true, empty: true, busy: true, transcript: '' });
       }
       const heard = String(tr?.text || '').replace(/[*_"`]/g, '').trim();
       if (!heard || /^EMPTY\.?$/i.test(heard) || heard.length < 2) {
+        const offlineWake = await runOfflineWakeCheck(audioBase64);
+        if (offlineWake) {
+          pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
+          return res.json({
+            ok: true, wakeOnly: true, transcript: 'Chibi',
+            reply: pickFresh('wake', WAKE_ONLY_LINES),
+            emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
+            followUpSeconds: 8, speak: readState().voiceEnabled, actions: []
+          });
+        }
         pushHearLog({ status: 'empty', heard, wavLen: audioBase64.length });
         return res.json({ ok: true, empty: true, transcript: '' });
       }
