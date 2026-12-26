@@ -936,7 +936,7 @@ function registerCompanionRoutes(app, deps) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
-    if (Number.isFinite(Number(body.scale))) patch.scale = Math.max(0.48, Math.min(1.45, Number(body.scale)));
+    if (Number.isFinite(Number(body.scale))) patch.scale = Math.max(0.48, Math.min(1.00, Number(body.scale)));
     if (typeof body.characterId === 'string' && body.characterId.trim()) patch.characterId = body.characterId.trim();
     const updated = writeState(patch);
     // Keep runtime WhatsApp permission aligned when user toggles Direct Send in Settings

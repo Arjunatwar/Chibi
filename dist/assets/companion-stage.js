@@ -93,7 +93,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.12;
 
 const scene = new THREE.Scene();
-// Flatter portrait FOV eliminates wide-angle distortion when scaled large (1.45x)!
+// Flatter portrait FOV eliminates wide-angle distortion when scaled up!
 const camera = new THREE.PerspectiveCamera(26, WIN_W / WIN_H, 0.1, 30);
 camera.position.set(0.05, 1.21, 4.32);
 camera.lookAt(0, 1.00, 0);
@@ -611,7 +611,8 @@ function updateBubblePosition() {
 }
 
 function setScale(nextScale, save = true) {
-  state.scale = clamp(Number(nextScale) || 0.72, 0.48, 1.45);
+  // Hard cap at 1.00 (100%) so textures & mesh never over-magnify or clip!
+  state.scale = clamp(Number(nextScale) || 0.72, 0.48, 1.00);
   stageGroup.scale.setScalar(state.scale);
   updateBubblePosition();
   if (state.posture === 'perch' && state.anchorHwnd !== null) {
@@ -1614,9 +1615,15 @@ function openMenu(clientX, clientY) {
   const sizeRow = document.createElement('div'); sizeRow.className = 'kc-menu-row';
   const lbl = document.createElement('span'); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`;
   const minus = document.createElement('button'); minus.type = 'button'; minus.textContent = '−';
-  minus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale - 0.12); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`; });
   const plus = document.createElement('button'); plus.type = 'button'; plus.textContent = '+';
-  plus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale + 0.12); lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`; });
+  const syncSizeUi = () => {
+    lbl.textContent = `Size: ${Math.round(state.scale * 100)}%`;
+    minus.disabled = state.scale <= 0.485;
+    plus.disabled = state.scale >= 0.995;
+  };
+  minus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale - 0.10); syncSizeUi(); });
+  plus.addEventListener('click', (e) => { e.stopPropagation(); setScale(state.scale + 0.10); syncSizeUi(); });
+  syncSizeUi();
   sizeRow.append(lbl, minus, plus);
 
   for (const item of [
@@ -2455,7 +2462,7 @@ function animate(nowMs) {
       lulX = -1.46; rulX = -1.46;
       lllX = 1.44 + Math.sin(tClock * 2.1) * 0.08; rllX = 1.44 - Math.sin(tClock * 2.1) * 0.08;
     } else if (state.posture === 'taskbar_sit') {
-      // Cute legs-out sit directly ON TOP of the taskbar line (clearance kept at all scales 0.48x..1.45x!)
+      // Cute legs-out sit directly ON TOP of the taskbar line (clearance kept at all scales 0.48x..1.00x!)
       rootYaw = MODEL_YAW_OFFSET + 0.26; rootY = -0.068; rootZ = 0.04;
       hipsX = -0.10;
       lulX = -1.46; rulX = -1.46;

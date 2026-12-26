@@ -1222,24 +1222,9 @@ fn main() {
             }
 
             let chat_item = MenuItem::with_id(app, "chat", "Chat with Chibi", true, None::<&str>)?;
-            let sit_item = MenuItem::with_id(app, "sit_chair", "Summon Chair & Sit", true, None::<&str>)?;
-            let book_item = MenuItem::with_id(app, "read_book", "Read a Book", true, None::<&str>)?;
-            let climb_item = MenuItem::with_id(app, "climb_tab", "Climb a Window / Tab", true, None::<&str>)?;
-            let reset_item = MenuItem::with_id(app, "reset_pos", "Bring Back to Edge", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Chibi", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[
-                    &chat_item,
-                    &sit_item,
-                    &book_item,
-                    &climb_item,
-                    &reset_item,
-                    &settings_item,
-                    &quit_item,
-                ],
-            )?;
+            let menu = Menu::with_items(app, &[&chat_item, &settings_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -1250,26 +1235,6 @@ fn main() {
                         "chat" => {
                             if let Some(w) = app_handle.get_webview_window("companion") {
                                 let _ = w.eval("window.__kira?.openChat?.()");
-                            }
-                        }
-                        "sit_chair" => {
-                            if let Some(w) = app_handle.get_webview_window("companion") {
-                                let _ = w.eval("window.__kira?.sitChair?.()");
-                            }
-                        }
-                        "read_book" => {
-                            if let Some(w) = app_handle.get_webview_window("companion") {
-                                let _ = w.eval("window.__kira?.readBook?.()");
-                            }
-                        }
-                        "climb_tab" => {
-                            if let Some(w) = app_handle.get_webview_window("companion") {
-                                let _ = w.eval("window.__kira?.climbRandomTab?.()");
-                            }
-                        }
-                        "reset_pos" => {
-                            if let Some(w) = app_handle.get_webview_window("companion") {
-                                let _ = w.eval("window.__kira?.resetToTaskbar?.()");
                             }
                         }
                         "settings" => open_settings_window(app_handle),
