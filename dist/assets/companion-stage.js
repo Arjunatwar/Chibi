@@ -37,6 +37,20 @@ const FALL_ANGRY_LINES = [
   'Rude! I just got comfortable up there!',
   'Hey! Give me a heads up next time!'
 ];
+const THROW_MAD_LINES = [
+  'HEY! DON’T THROW ME!!',
+  'OW! STOP FLINGING ME AROUND!',
+  'WHAT IS WRONG WITH YOU?! I’M NOT A BALL!',
+  'AAAH! PUT ME DOWN GENTLY!',
+  'RUDE!! MY HEAD IS SPINNING!'
+];
+const THROW_AFTER_LINES = [
+  'I am SO mad at you right now!',
+  'Do that again and I’m messing up your icons!',
+  'Ugh! Say sorry right now!',
+  'Seriously?! I’m dizzy AND furious!',
+  'Hmph! Don’t touch me for a second!'
+];
 const HEADPAT_LINES = ['Ehehe~ nice pat!', 'Pat pat… fine, I like it.', 'Hehe, thanks~', 'Ooh, gentle!', 'More pats? Okay, maybe.', 'That actually feels cozy~'];
 const POKE_LINES = ['Hey! Watch it!', 'Quit poking me~', 'Hm? What do you want?', 'Ack! Startled me!', 'Boop? Really?', 'Poking won’t make me work faster!'];
 const BORED_LINES = ['So quiet right now…', 'Hmm… kinda bored…', 'Nothing going on, huh…', 'Guess I’ll read a bit.', 'Slow day on the taskbar…', 'Just vibing over here.'];
@@ -751,16 +765,72 @@ function readBook(silent = false, priority = PRIO.AUTO) {
   return true;
 }
 
+// --- 20-Bone Ragdoll Physics Solver (Whip, Tumble, Wall/Floor Bounce, Body-Crash Sprawling!) ---
+const RAGDOLL_JOINTS = ['Hips', 'Spine', 'Chest', 'Neck', 'Head', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLowLeg', 'LeftFoot', 'RightUpLeg', 'RightLowLeg', 'RightFoot'];
+const ragdoll = {
+  active: false,
+  phase: 'none',       // 'none' | 'air' | 'down' | 'get_up'
+  thrown: false,
+  timer: 0,
+  downDuration: 1.05,
+  bounces: 0,
+  crashKind: 'back',   // 'front' | 'back' | 'side_l' | 'side_r'
+  bodyPitchX: 0, bodyPitchV: 0,
+  bodyRollZ: 0, bodyRollV: 0,
+  bodyYaw: 0, bodyYawV: 0,
+  rootY: 0,
+  j: Object.fromEntries(RAGDOLL_JOINTS.map((n) => [n, { x: 0, xv: 0, y: 0, yv: 0, z: 0, zv: 0 }]))
+};
+
+function startRagdoll(opts = {}) {
+  const { vx = 0, vy = 0, thrown = false, angry = false, crashKind = null } = opts;
+  ragdoll.active = true;
+  ragdoll.phase = 'air';
+  ragdoll.thrown = thrown;
+  ragdoll.timer = 0;
+  ragdoll.downDuration = thrown ? 1.35 : 1.0;
+  ragdoll.bounces = 0;
+  const kinds = ['front', 'back', 'side_l', 'side_r'];
+  ragdoll.crashKind = crashKind || (Math.abs(vx) > 260 ? (vx > 0 ? 'side_r' : 'side_l') : pick(kinds));
+  ragdoll.bodyPitchX = 0;
+  ragdoll.bodyRollZ = 0;
+  ragdoll.bodyYaw = 0;
+  ragdoll.bodyPitchV = thrown ? clamp(-vy * 0.0085 + (Math.random() - 0.5) * 4.5, -10, 10) : (ragdoll.crashKind === 'front' ? 3.2 : -3.0);
+  ragdoll.bodyRollV = thrown ? clamp(-vx * 0.011 + (Math.random() - 0.5) * 3.5, -11, 11) : (ragdoll.crashKind === 'side_l' ? 3.6 : -3.6);
+  ragdoll.bodyYawV = thrown ? clamp(vx * 0.005, -6, 6) : 0;
+  ragdoll.rootY = 0;
+  for (const name of RAGDOLL_JOINTS) {
+    const j = ragdoll.j[name];
+    j.xv = (Math.random() - 0.5) * (thrown ? 12 : 5);
+    j.yv = (Math.random() - 0.5) * (thrown ? 8 : 3);
+    j.zv = (Math.random() - 0.5) * (thrown ? 12 : 5);
+  }
+  state.vx = vx;
+  state.vy = vy;
+  if (thrown || angry) {
+    state.angryUntil = performance.now() + (thrown ? 16000 : 8000);
+    setMood('angry', thrown ? 20000 : 14000);
+  }
+}
+
+function joltRagdoll(strength = 1.0, dirX = 0) {
+  ragdoll.bodyPitchV += (Math.random() - 0.5) * 9 * strength;
+  ragdoll.bodyRollV += (-dirX * 4.5 + (Math.random() - 0.5) * 7) * strength;
+  for (const name of RAGDOLL_JOINTS) {
+    const j = ragdoll.j[name];
+    j.xv += (Math.random() - 0.5) * 14 * strength;
+    j.zv += (-dirX * 3 + (Math.random() - 0.5) * 14) * strength;
+  }
+}
+
 function triggerAngryFall(reasonLine = null) {
   if (state.fallMode === 'angry' && state.anim === 'fall') return;
   clearAnchor();
   state.climbTarget = null; state.hopDown = null; state.queuedAction = null;
+  state.iconTask = null; state.cornerMove = null;
   state.posture = 'floor';
   state.fallMode = 'angry';
-  state.vy = 40;
-  state.vx = 0;
-  setMood('angry', 14000);
-  state.angryUntil = performance.now() + 4500;
+  startRagdoll({ vx: (Math.random() - 0.5) * 160, vy: 50, thrown: false, angry: true });
   startAnim('fall', 0, PRIO.TRANS, true);
   showBubble(reasonLine || pick(FALL_ANGRY_LINES), 'angry', '💢', 5000);
   spawnParticles(['💢', '❗', '💨'], 5, true);
@@ -1470,14 +1540,16 @@ canvas.addEventListener('pointerdown', (e) => {
   closeMenu(); if (state.chatOpen) closeChat();
   try { canvas.setPointerCapture(e.pointerId); } catch {}
   void invoke('set_dragging', { dragging: true });
-  dragState = { id: e.pointerId, startSX: e.screenX, startSY: e.screenY, startWinX: state.winX, startWinY: state.winY, lastSX: e.screenX, localY: e.clientY, moved: false };
+  dragState = { id: e.pointerId, startSX: e.screenX, startSY: e.screenY, startWinX: state.winX, startWinY: state.winY, lastSX: e.screenX, localY: e.clientY, moved: false, samples: [{ sx: e.screenX, sy: e.screenY, t: performance.now() }] };
 });
 window.addEventListener('pointermove', (e) => {
   if (!dragState || e.pointerId !== dragState.id) return;
+  const now = performance.now();
   const dx = e.screenX - dragState.startSX, dy = e.screenY - dragState.startSY;
   if (!dragState.moved && Math.hypot(dx, dy) > 5) {
     dragState.moved = true; state.isDragging = true;
-    state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null; state.queuedAction = null;
+    state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.vx = 0; state.targetX = null; state.queuedAction = null;
+    ragdoll.active = false; ragdoll.phase = 'none';
     clearAnchor(); state.posture = 'floor';
     startAnim('drag', 0, PRIO.HARD, true);
     canvas.classList.add('is-dragging');
@@ -1485,6 +1557,10 @@ window.addEventListener('pointermove', (e) => {
   if (dragState.moved) {
     state.dragVelX = clamp((e.screenX - dragState.lastSX) * 0.14, -1.6, 1.6);
     dragState.lastSX = e.screenX;
+    dragState.samples.push({ sx: e.screenX, sy: e.screenY, t: now });
+    while (dragState.samples.length > 10 || (dragState.samples.length > 2 && now - dragState.samples[0].t > 120)) {
+      dragState.samples.shift();
+    }
     state.iconTask = null; state.cornerMove = null;
     state.winX = clampWinX(dragState.startWinX + dx);
     state.winY = clampWinY(dragState.startWinY + dy);
@@ -1499,17 +1575,40 @@ function finishPointer(e) {
   void invoke('set_dragging', { dragging: false });
   if (ds.moved) {
     state.isDragging = false; pushWindowPos(true);
+    // Calculate real release throw velocity (px/sec) from last ~110ms of drag samples!
+    let throwVx = 0, throwVy = 0;
+    const now = performance.now();
+    const s0 = ds.samples[0];
+    const s1 = ds.samples[ds.samples.length - 1];
+    if (s0 && s1 && now - s1.t < 110 && s1.t - s0.t >= 12) {
+      const dtS = (s1.t - s0.t) / 1000;
+      throwVx = clamp((s1.sx - s0.sx) / dtS, -1400, 1400);
+      throwVy = clamp((s1.sy - s0.sy) / dtS, -1100, 950);
+    }
+    const throwSpeed = Math.hypot(throwVx, throwVy);
+    const isThrow = throwSpeed >= 340;
+
     const cx = state.winX + WIN_W / 2, hipsY = state.winY + sitEdgeHipsScreenY();
-    const hitWin = state.windows.find((w) => !w.minimized && !w.maximized && w.w >= 180 && Math.abs(hipsY - w.y) <= 55 && cx >= w.x + 28 && cx <= w.x + w.w - 28);
-    if (hitWin && hitWin.y - sitEdgeHipsScreenY() < floorWinY() - 25) {
+    const hitWin = !isThrow && state.windows.find((w) => !w.minimized && !w.maximized && w.w >= 180 && Math.abs(hipsY - w.y) <= 55 && cx >= w.x + 28 && cx <= w.x + w.w - 28);
+    if (isThrow) {
+      state.posture = 'floor';
+      state.fallMode = 'thrown';
+      startRagdoll({ vx: throwVx * 0.92, vy: Math.min(throwVy * 0.92, 180), thrown: true, angry: true });
+      startAnim('fall', 0, PRIO.TRANS, true);
+      showBubble(pick(THROW_MAD_LINES), 'angry', '💢', 4600);
+      spawnParticles(['💢', '💥', '❗'], 5, true);
+    } else if (hitWin && hitWin.y - sitEdgeHipsScreenY() < floorWinY() - 25) {
       state.winY = clamp(hitWin.y - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY()); pushWindowPos(true);
       state.anchorHwnd = hitWin.hwnd; state.anchorWinX = hitWin.x; state.anchorWinY = hitWin.y; state.anchorMissed = 0;
       state.posture = 'perch';
       startAnim('sit_edge', 0, PRIO.REST, true);
       showBubble('Comfy tab! Don’t close it~', 'cozy', '', 3000);
     } else if (state.winY < floorWinY() - 8) {
-      state.fallMode = 'drop'; state.vy = 20; state.vx = 0;
+      // Gentle drop still tumbles & lands flat on her body (ragdoll!), not stiffly on feet!
+      state.fallMode = 'drop';
+      startRagdoll({ vx: state.dragVelX * 120, vy: 20, thrown: false, angry: false });
       startAnim('fall', 0, PRIO.TRANS, true);
+      showBubble('Whoa—!', 'curious', '❗', 2000);
     } else {
       state.winY = floorWinY(); pushWindowPos(true); state.posture = 'floor';
       startAnim('idle', 0, PRIO.REST, true);
@@ -1897,28 +1996,138 @@ function animate(nowMs) {
       }
     }
   }
-  // --- Spatial State 2: Forced Fall (tab closed/moved away OR dropped from mouse drag) ---
+  // --- Spatial State 2: Articulated Ragdoll Fall & Throw (body-crash, wall/floor bounce, slide, angry get-up!) ---
   else if (state.anim === 'fall') {
-    state.vy = Math.min(1200, state.vy + 1850 * dt);
-    const prevY = state.winY + sitEdgeHipsScreenY();
-    state.winY += state.vy * dt;
-    const newY = state.winY + sitEdgeHipsScreenY();
-    if (state.winY >= fY) {
-      state.winY = fY; state.vy = 0; pushWindowPos(true);
-      const wasAngry = state.fallMode === 'angry' || nowMs < state.angryUntil;
-      state.fallMode = 'none';
-      if (wasAngry) { startAnim('angry_fall', 3000, PRIO.USER, true); spawnParticles(['💢', '❗'], 3); }
-      else startAnim('idle', 0, PRIO.REST, true);
-    } else if (state.fallMode === 'drop') {
-      const below = findLandingWindowBelow(prevY, state.winX + WIN_W / 2);
-      if (below && newY >= below.y && below.y - sitEdgeHipsScreenY() < fY - 25) {
-        state.winY = below.y - sitEdgeHipsScreenY(); state.vy = 0; state.fallMode = 'none';
-        state.anchorHwnd = below.hwnd; state.anchorWinX = below.x; state.anchorWinY = below.y; state.anchorMissed = 0;
-        state.posture = 'perch';
-        pushWindowPos(true);
-        startAnim('sit_edge', 0, PRIO.REST, true);
+    const pad = sidePadPx();
+    const minX = state.screen.x - pad + 4;
+    const maxX = state.screen.x + state.screen.w - WIN_W + pad - 4;
+    const topY = topCornerWinY();
+
+    if (state.fallMode === 'setup_drop') {
+      // Gentle cute intro drop from Setup window (still lands upright happily!)
+      state.vy = Math.min(1100, state.vy + 1650 * dt);
+      state.winY += state.vy * dt;
+      if (state.winY >= fY) {
+        state.winY = fY; state.vy = 0; state.fallMode = 'none'; pushWindowPos(true);
+        startAnim('wave', 2400, PRIO.USER, true);
+        showBubble("Hi! I'm all set on your taskbar~", 'happy', '✨', 3800);
+        spawnParticles(['✨', '💖'], 4);
       } else pushWindowPos(false);
-    } else pushWindowPos(false);
+    } else if (ragdoll.active && ragdoll.phase === 'air') {
+      state.vy = Math.min(1450, state.vy + 1950 * dt);
+      state.vx *= Math.exp(-0.42 * dt);
+      const prevY = state.winY + sitEdgeHipsScreenY();
+      state.winX += state.vx * dt;
+      state.winY += state.vy * dt;
+      const newY = state.winY + sitEdgeHipsScreenY();
+
+      // Bounce hard off left/right screen walls!
+      if (state.winX < minX) {
+        state.winX = minX;
+        if (Math.abs(state.vx) > 90) {
+          joltRagdoll(clamp(Math.abs(state.vx) / 420, 0.5, 1.6), 1);
+          spawnParticles(['💥', '💢'], 3);
+        }
+        state.vx = Math.abs(state.vx) * 0.56;
+      } else if (state.winX > maxX) {
+        state.winX = maxX;
+        if (Math.abs(state.vx) > 90) {
+          joltRagdoll(clamp(Math.abs(state.vx) / 420, 0.5, 1.6), -1);
+          spawnParticles(['💥', '💢'], 3);
+        }
+        state.vx = -Math.abs(state.vx) * 0.56;
+      }
+      // Bounce off top screen ceiling!
+      if (state.winY < topY) {
+        state.winY = topY;
+        if (state.vy < -100) joltRagdoll(0.8, 0);
+        state.vy = Math.abs(state.vy) * 0.45;
+      }
+
+      // Spin whole body dynamically in mid-air
+      ragdoll.bodyPitchX += ragdoll.bodyPitchV * dt;
+      ragdoll.bodyRollZ += ragdoll.bodyRollV * dt;
+      ragdoll.bodyYaw += ragdoll.bodyYawV * dt;
+
+      // Floor body-crash impact!
+      if (state.winY >= fY) {
+        state.winY = fY;
+        const impactSpd = Math.hypot(state.vx, state.vy);
+        if (ragdoll.bounces === 0 && (Math.abs(state.vy) > 290 || Math.abs(state.vx) > 360)) {
+          // One satisfying floor bounce before slamming flat on her body!
+          ragdoll.bounces = 1;
+          state.vy = -Math.max(150, Math.abs(state.vy) * 0.30);
+          state.vx *= 0.62;
+          joltRagdoll(clamp(impactSpd / 520, 0.7, 1.6), Math.sign(state.vx));
+          spawnParticles(ragdoll.thrown ? ['💥', '💢', '💫'] : ['💥', '💫'], 4, true);
+          pushWindowPos(true);
+        } else {
+          state.vy = 0;
+          ragdoll.phase = 'down';
+          ragdoll.timer = 0;
+          ragdoll.bounces = 2;
+          joltRagdoll(0.65, Math.sign(state.vx));
+          spawnParticles(ragdoll.thrown || state.fallMode === 'angry' ? ['💢', '💫', '💥'] : ['💫', '✨'], 4, true);
+          pushWindowPos(true);
+        }
+      } else if (state.fallMode === 'drop' && !ragdoll.thrown && Math.abs(state.vx) < 160) {
+        const below = findLandingWindowBelow(prevY, state.winX + WIN_W / 2);
+        if (below && newY >= below.y && below.y - sitEdgeHipsScreenY() < fY - 25) {
+          state.winY = below.y - sitEdgeHipsScreenY(); state.vy = 0; state.vx = 0;
+          ragdoll.active = false; ragdoll.phase = 'none'; state.fallMode = 'none';
+          state.anchorHwnd = below.hwnd; state.anchorWinX = below.x; state.anchorWinY = below.y; state.anchorMissed = 0;
+          state.posture = 'perch';
+          pushWindowPos(true);
+          startAnim('sit_edge', 0, PRIO.REST, true);
+        } else pushWindowPos(false);
+      } else pushWindowPos(false);
+    } else if (ragdoll.active && ragdoll.phase === 'down') {
+      // Slide across taskbar with friction while flat on her body!
+      ragdoll.timer += dt;
+      state.winX = clamp(state.winX + state.vx * dt, minX, maxX);
+      state.vx *= Math.exp(-5.0 * dt);
+      if (Math.abs(state.vx) > 2) pushWindowPos(false);
+
+      // Snap body angle smoothly onto flat tummy, back, or side resting ON the taskbar!
+      const tPitch = ragdoll.crashKind === 'front' ? 1.44 : ragdoll.crashKind === 'back' ? -1.42 : 0.14;
+      const tRoll = ragdoll.crashKind === 'side_r' ? -1.46 : ragdoll.crashKind === 'side_l' ? 1.46 : 0.12;
+      const tLift = (ragdoll.crashKind === 'front' || ragdoll.crashKind === 'back') ? 0.22 : 0.20;
+      ragdoll.bodyPitchX = damp(ragdoll.bodyPitchX, tPitch, 10, dt);
+      ragdoll.bodyRollZ = damp(ragdoll.bodyRollZ, tRoll, 10, dt);
+      ragdoll.bodyYaw = dampAngle(ragdoll.bodyYaw, 0, 6, dt);
+      ragdoll.rootY = damp(ragdoll.rootY, tLift, 11, dt);
+
+      if (ragdoll.timer >= ragdoll.downDuration) {
+        ragdoll.phase = 'get_up';
+        ragdoll.timer = 0;
+      }
+    } else if (ragdoll.active && ragdoll.phase === 'get_up') {
+      ragdoll.timer += dt;
+      ragdoll.bodyPitchX = damp(ragdoll.bodyPitchX, 0, 6.5, dt);
+      ragdoll.bodyRollZ = damp(ragdoll.bodyRollZ, 0, 6.5, dt);
+      ragdoll.bodyYaw = dampAngle(ragdoll.bodyYaw, 0, 7, dt);
+      ragdoll.rootY = damp(ragdoll.rootY, 0, 7, dt);
+      if (ragdoll.timer >= 0.72) {
+        const wasThrown = ragdoll.thrown;
+        const wasAngry = wasThrown || state.fallMode === 'angry' || nowMs < state.angryUntil;
+        ragdoll.active = false; ragdoll.phase = 'none'; ragdoll.thrown = false;
+        state.fallMode = 'none'; state.vx = 0; state.vy = 0;
+        if (wasThrown) {
+          setMood('angry', 18000);
+          showBubble(pick(THROW_AFTER_LINES), 'angry', '💢', 4600);
+          spawnParticles(['💢', '❗'], 4);
+          startAnim('angry_stomp', 3600, PRIO.USER, true);
+        } else if (wasAngry) {
+          setMood('angry', 14000);
+          spawnParticles(['💢', '❗'], 3);
+          startAnim('angry_fall', 3000, PRIO.USER, true);
+        } else {
+          setMood('pouty', 8000);
+          showBubble('Ow… my tummy!', 'pouty', '💫', 2800);
+          startAnim('pout', 1800, PRIO.USER, true);
+        }
+      }
+    }
   }
   // --- Spatial State 3: Walk -> Climb Up Windowed Tab ---
   else if (state.climbTarget && !state.isDragging) {
@@ -2061,7 +2270,7 @@ function animate(nowMs) {
   const breath = Math.sin(tClock * (state.mood === 'sleepy' ? 1.4 : 2.3));
   state.dragVelX = damp(state.dragVelX, 0, 8, dt);
 
-  let rootY = 0, rootZ = 0, rootYaw = MODEL_YAW_OFFSET + state.facingYaw, rootTiltZ = 0, rootTiltX = 0;
+  let rootX = 0, rootY = 0, rootZ = 0, rootYaw = MODEL_YAW_OFFSET + state.facingYaw, rootTiltZ = 0, rootTiltX = 0;
   let hipsX = 0, hipsY = 0, hipsZ = 0;
   let spineX = 0, spineY = 0, spineZ = 0;
   let chestX = 0, chestY = 0, chestZ = 0;
@@ -2526,12 +2735,78 @@ function animate(nowMs) {
       break;
     }
     case 'fall': {
-      const f = Math.sin(tClock * 20);
-      rootTiltZ = Math.sin(tClock * 10) * 0.16;
-      laX = -1.35 + f * 0.32; raX = -1.35 - f * 0.32; laZ = -0.82 - f * 0.26; raZ = 0.82 + f * 0.26;
-      lfaX = -0.52; rfaX = -0.52;
-      lulX = -0.32 + f * 0.44; rulX = -0.32 - f * 0.44; lllX = 0.56 - f * 0.28; rllX = 0.56 + f * 0.28;
-      lpZ = -0.28 - f * 0.10; rpZ = 0.28 + f * 0.10; lpX = 0.28; rpX = 0.28;
+      if (ragdoll.active) {
+        // Real ragdoll body orientation + center-pivot compensation so her head/body NEVER clip the 340x420 window!
+        if (ragdoll.phase === 'air') {
+          rootTiltX = ragdoll.bodyPitchX;
+          rootTiltZ = ragdoll.bodyRollZ;
+          rootYaw = MODEL_YAW_OFFSET + ragdoll.bodyYaw;
+          rootX = Math.sin(rootTiltZ) * 0.44;
+          rootY = 0.56 - Math.cos(rootTiltZ) * Math.cos(rootTiltX) * 0.30;
+          rootZ = -Math.sin(rootTiltX) * 0.28;
+          const jStep = (name, tx, ty, tz, k = 32, d = 3.2) => {
+            const jj = ragdoll.j[name];
+            jj.xv += ((tx - jj.x) * k - jj.xv * d) * dt; jj.x = clamp(jj.x + jj.xv * dt, -2.1, 2.1);
+            jj.yv += ((ty - jj.y) * k - jj.yv * d) * dt; jj.y = clamp(jj.y + jj.yv * dt, -1.0, 1.0);
+            jj.zv += ((tz - jj.z) * k - jj.zv * d) * dt; jj.z = clamp(jj.z + jj.zv * dt, -2.1, 2.1);
+            return jj;
+          };
+          const fl = Math.sin(tClock * 19);
+          const s = jStep('Spine', fl * 0.24, 0, Math.cos(tClock * 13) * 0.22);
+          const h = jStep('Head', -0.25 + fl * 0.22, fl * 0.25, Math.sin(tClock * 15) * 0.25);
+          const la = jStep('LeftArm', -1.45 + fl * 0.55, 0, -1.15 - fl * 0.35);
+          const ra = jStep('RightArm', -1.45 - fl * 0.55, 0, 1.15 + fl * 0.35);
+          const lfa = jStep('LeftForeArm', -0.65 - Math.abs(fl) * 0.45, 0, 0.25);
+          const rfa = jStep('RightForeArm', -0.65 - Math.abs(fl) * 0.45, 0, -0.25);
+          const lul = jStep('LeftUpLeg', -0.45 + fl * 0.55, 0, -0.35);
+          const rul = jStep('RightUpLeg', -0.45 - fl * 0.55, 0, 0.35);
+          const lll = jStep('LeftLowLeg', 0.65 + fl * 0.45, 0, 0);
+          const rll = jStep('RightLowLeg', 0.65 - fl * 0.45, 0, 0);
+          spineX = s.x; spineZ = s.z; headX = h.x; headY = h.y; headZ = h.z;
+          laX = la.x; laZ = la.z; raX = ra.x; raZ = ra.z;
+          lfaX = lfa.x; lfaZ = lfa.z; rfaX = rfa.x; rfaZ = rfa.z;
+          lulX = lul.x; lulZ = lul.z; rulX = rul.x; rulZ = rul.z;
+          lllX = lll.x; rllX = rll.x;
+          lpX = 0.22; rpX = 0.22; lpZ = -0.18; rpZ = 0.18;
+        } else if (ragdoll.phase === 'down') {
+          // Flat sprawled ragdoll pose resting ON HER BODY centered cleanly inside the taskbar window!
+          rootY = ragdoll.rootY;
+          rootTiltX = ragdoll.bodyPitchX;
+          rootTiltZ = ragdoll.bodyRollZ;
+          rootYaw = MODEL_YAW_OFFSET + ragdoll.bodyYaw;
+          rootX = Math.sin(rootTiltZ) * 0.44;
+          rootZ = -Math.sin(rootTiltX) * 0.30;
+          const twitch = Math.sin(tClock * 11) * (ragdoll.thrown ? 0.06 : 0.025);
+          spineX = ragdoll.crashKind === 'front' ? -0.10 : 0.12;
+          headX = ragdoll.crashKind === 'front' ? -0.25 : 0.20;
+          headY = (ragdoll.crashKind === 'side_r' ? -0.35 : 0.35) + twitch;
+          headZ = twitch * 0.8;
+          laX = -0.45; raX = -0.85; laZ = -1.15 - twitch; raZ = 0.92 + twitch;
+          lfaX = -0.35; rfaX = -0.75;
+          lulX = -0.18; rulX = -0.48; lulZ = -0.26; rulZ = 0.32;
+          lllX = 0.22; rllX = 0.68;
+          lpZ = -0.14; rpZ = 0.14;
+        } else {
+          // Pushing herself back up cleanly off her tummy/back!
+          rootY = ragdoll.rootY;
+          rootTiltX = ragdoll.bodyPitchX;
+          rootTiltZ = ragdoll.bodyRollZ;
+          rootYaw = MODEL_YAW_OFFSET + ragdoll.bodyYaw;
+          rootX = Math.sin(rootTiltZ) * 0.44;
+          rootZ = -Math.sin(rootTiltX) * 0.30;
+          const p = clamp(ragdoll.timer / 0.72, 0, 1);
+          spineX = (1 - p) * 0.35; headX = (1 - p) * -0.2;
+          laX = -0.95 * (1 - p); raX = -0.95 * (1 - p); laZ = -0.28; raZ = 0.28;
+          lfaX = -0.55; rfaX = -0.55;
+          lulX = -0.65 * (1 - p); rulX = -0.45 * (1 - p); lllX = 0.85 * (1 - p); rllX = 0.55 * (1 - p);
+        }
+      } else {
+        // Gentle Setup drop-in pose
+        const f = Math.sin(tClock * 16);
+        rootTiltZ = Math.sin(tClock * 8) * 0.10;
+        laZ = -1.05; raZ = 1.05; laX = -0.35; raX = -0.35;
+        lulX = -0.30 + f * 0.18; rulX = -0.30 - f * 0.18; lllX = 0.52; rllX = 0.52;
+      }
       break;
     }
     case 'angry_fall':
@@ -2629,6 +2904,7 @@ function animate(nowMs) {
   pigtailSpring.rzv += ((targetRpZ - pigtailSpring.rz) * k - pigtailSpring.rzv * dmp) * dt;
   pigtailSpring.rz += pigtailSpring.rzv * dt;
 
+  chibiRoot.position.x = damp(chibiRoot.position.x, rootX, 14, dt);
   chibiRoot.position.y = damp(chibiRoot.position.y, rootY, 12, dt);
   chibiRoot.position.z = damp(chibiRoot.position.z, rootZ, 12, dt);
   chibiRoot.rotation.x = damp(chibiRoot.rotation.x, rootTiltX, 11, dt);
@@ -2743,19 +3019,31 @@ window.__kira = {
   climbDown: () => startClimbDown(null, false),
   dropInFromAbove: () => {
     state.posture = 'floor';
+    ragdoll.active = false; ragdoll.phase = 'none';
     state.climbTarget = null; state.hopDown = null; state.targetX = null;
     state.winX = pickEdgeX('right');
     state.winY = state.screen.y - 240;
-    state.fallMode = 'drop'; state.vy = 100; state.vx = 0;
+    state.fallMode = 'setup_drop'; state.vy = 100; state.vx = 0;
     pushWindowPos(true);
     startAnim('fall', 0, PRIO.TRANS, true);
-    setTimeout(() => {
-      if (state.posture === 'floor') {
-        startAnim('wave', 2400, PRIO.USER, false);
-        showBubble("Hi! I'm all set on your taskbar~", 'happy', '✨', 3800);
-        spawnParticles(['✨', '💖'], 4);
-      }
-    }, 1050);
+  },
+  throwHer: (vx = -780, vy = -420) => {
+    state.posture = 'floor';
+    state.climbTarget = null; state.hopDown = null; state.targetX = null;
+    state.winY = Math.min(state.winY, floorWinY() - 120);
+    state.fallMode = 'thrown';
+    startRagdoll({ vx, vy, thrown: true, angry: true });
+    startAnim('fall', 0, PRIO.TRANS, true);
+    showBubble(pick(THROW_MAD_LINES), 'angry', '💢', 4600);
+    spawnParticles(['💢', '💥', '❗'], 5, true);
+  },
+  testFall: (crashKind = 'back') => {
+    state.posture = 'floor';
+    state.climbTarget = null; state.hopDown = null; state.targetX = null;
+    state.winY = Math.min(state.winY, floorWinY() - 160);
+    state.fallMode = 'drop';
+    startRagdoll({ vx: 90, vy: 20, thrown: false, angry: false, crashKind });
+    startAnim('fall', 0, PRIO.TRANS, true);
   },
   playWithIcons: (c = 2) => playIconsNow(c),
   restoreIcons: () => restoreIconsNow(),

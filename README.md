@@ -56,6 +56,10 @@ Preview of 4 distinct audio-reactive dance styles (`docs/dances-v12.png`):
 
 ![Chibi dance styles: bounce_hiphop, rock_headbang, disco_twirl, desi_bhangra](docs/dances-v12.png)
 
+Preview of ragdoll throw physics, flat body-crash landing, and angry recovery (`docs/ragdoll-v14.png`):
+
+![Chibi ragdoll throw and body-crash fall sequence](docs/ragdoll-v14.png)
+
 - **Mesh & shading cleanup (`dist/assets/chibi/chibi_mesh.bin`):**
   - Removed **6,706** exact duplicate coplanar triangles that caused z-fighting speckles.
   - Repaired **9,513** zero-length vertex normals and **219** inverted normals using position-welded smooth area-weighted normals.
