@@ -530,6 +530,7 @@ const state = {
   beatPhase: 0,
   lastMediaPollAt: 0,
   lastMediaBubbleKey: '',
+  askedMediaKeys: new Set(),
   lastVideoReactAt: 0,
   videoSpikeUntil: 0,
   mediaTestOverride: null, // optional test hook for visual verification
@@ -654,7 +655,66 @@ function spawnParticles(emojis, count = 4, drop = false) {
     setTimeout(() => el.remove(), 1700);
   }
 }
-bubbleEl.addEventListener('click', () => { bubbleEl.classList.add('is-hidden'); reportHitRects(true); });
+bubbleEl.addEventListener('click', (e) => {
+  if (e.target && e.target.closest && e.target.closest('.kc-choice-btn')) return;
+  bubbleEl.classList.add('is-hidden'); reportHitRects(true);
+});
+
+function showMediaAskBubble(rawKey, title) {
+  if (state.paused) return;
+  updateBubblePosition();
+  const cleanTitle = String(title || 'that').replace(/[*_"`]/g, '').trim();
+  const shortTitle = cleanTitle.length > 34 ? `${cleanTitle.slice(0, 32)}…` : cleanTitle;
+  bubbleEl.innerHTML = '';
+  bubbleEl.className = 'kc-bubble mood-curious';
+  const msg = document.createElement('div');
+  msg.textContent = `Oh, is "${shortTitle}" a video or music?`;
+  const row = document.createElement('div');
+  row.className = 'kc-choice-row';
+  const makeBtn = (label, choice) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `kc-choice-btn is-${choice}`;
+    b.textContent = label;
+    b.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      try {
+        const res = await fetch(`${API_BASE}/api/companion/media/choice`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rawKey, choice })
+        });
+        const j = await res.json();
+        if (j?.ok) {
+          state.askedMediaKeys.add(rawKey);
+          state.lastMediaBubbleKey = `${choice}|${rawKey}`;
+          if (choice === 'music') {
+            state.mediaKind = 'music';
+            state.danceStyle = j.media?.danceStyle || state.danceStyle || 'pop_groove';
+            if (state.posture === 'chair') standUp(true, PRIO.USER);
+            setMood('excited', 30000);
+            showBubble(pick(STYLE_INTRO_LINES[state.danceStyle] || STYLE_INTRO_LINES.pop_groove), 'happy', '🎶', 3200);
+            spawnParticles(['🎶', '✨'], 3);
+            if (state.posture === 'floor' && !state.isDragging) startAnim('dance_music', 0, PRIO.AUTO, true);
+          } else {
+            state.mediaKind = 'video';
+            state.movieMode = true;
+            if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+            showBubble('Got it! Cozy video time~', 'cozy', '🍿', 3000);
+            if (state.autoMovieChair && state.posture === 'floor' && !state.isDragging) sitChair(false, true, 0, PRIO.AUTO);
+          }
+        }
+      } catch {}
+    });
+    return b;
+  };
+  row.append(makeBtn('Video', 'video'), makeBtn('Music', 'music'));
+  bubbleEl.append(msg, row);
+  state.talkUntil = performance.now() + 1800;
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => { bubbleEl.classList.add('is-hidden'); reportHitRects(true); }, 14000);
+  reportHitRects(true);
+}
 
 // --- Window Position & Hit Rects ---
 function pushWindowPos(force = false) {
@@ -1752,7 +1812,7 @@ async function pollMedia() {
       }
     }
 
-    // Track change or music start -> announce & dance to THIS song's style!
+    // Track change or music start -> dance ONLY on confirmed music; ask ONCE on ambiguous/normal browser videos!
     if (state.mediaKind === 'music') {
       if (state.posture === 'chair' && state.animPriority <= PRIO.AUTO) {
         standUp(true, PRIO.AUTO);
@@ -1767,6 +1827,17 @@ async function pollMedia() {
       }
       if (state.posture === 'floor' && !state.isDragging && !state.iconTask && !state.cornerMove && state.animPriority <= PRIO.AUTO) {
         if (state.anim !== 'dance_music') startAnim('dance_music', 0, PRIO.AUTO, true);
+      }
+    } else if (state.mediaKind === 'ask') {
+      // NEVER dance on normal/ambiguous browser videos! Ask once and default to quiet video watching.
+      if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      const rk = m.rawKey || state.mediaKey;
+      if (rk && !state.askedMediaKeys.has(rk) && !state.isDragging && !state.chatOpen) {
+        state.askedMediaKeys.add(rk);
+        state.lastMediaBubbleKey = state.mediaKey;
+        state.followUpUntil = performance.now() + 20000;
+        setMood('curious', 15000);
+        showMediaAskBubble(rk, state.mediaTitle);
       }
     } else if (state.mediaKind === 'video') {
       if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);

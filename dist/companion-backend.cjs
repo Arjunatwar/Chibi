@@ -851,6 +851,8 @@ function registerCompanionRoutes(app, deps) {
   let micDiag = null;
   let pendingMessage = null; // { to, text, app, expiresAt }
   let pendingLocation = null; // { text, expiresAt }
+  let pendingMediaAsk = null; // { rawKey, title, expiresAt }
+  const mediaOverrides = new Map(); // rawKey -> 'video' | 'music'
   const recentReplies = [];
   const rememberReply = (line) => {
     const clean = String(line || '').trim();
@@ -1127,6 +1129,35 @@ function registerCompanionRoutes(app, deps) {
 
   async function handleCompanionTurn(text, history) {
     // 0. Pending location permission consent!
+    // 0A. Pending "video or music?" reply handler!
+    if (pendingMediaAsk) {
+      if (Date.now() > pendingMediaAsk.expiresAt) {
+        pendingMediaAsk = null;
+      } else {
+        const isMusicAns = /\b(music|song|songs|gaana|gana|track|album|beat|dance|nach|listen|listening|audio)\b/i.test(text) && !/\b(not music|no music|not a song|video)\b/i.test(text);
+        const isVideoAns = /\b(video|watching|watch|movie|film|show|episode|vlog|tutorial|podcast|lecture|reel|clip|documentary|series|stream|youtube video)\b/i.test(text) && !/\b(music video|video song)\b/i.test(text);
+        if (isMusicAns || isVideoAns) {
+          const choice = isMusicAns ? 'music' : 'video';
+          const { rawKey, title } = pendingMediaAsk;
+          pendingMediaAsk = null;
+          mediaOverrides.set(rawKey, choice);
+          while (mediaOverrides.size > 120) mediaOverrides.delete(mediaOverrides.keys().next().value);
+          const reply = choice === 'music'
+            ? `Got it, vibing to "${title.slice(0, 28)}"!`
+            : `Okay, watching "${title.slice(0, 28)}" with you!`;
+          rememberReply(reply);
+          return {
+            ok: true, transcript: text, reply,
+            emotion: 'happy', animation: choice === 'music' ? 'dance_music' : 'sit_chair',
+            bubbleEmoji: choice === 'music' ? '🎶' : '🍿', targetX: null,
+            voiceToggle: null, speak: readState().voiceEnabled,
+            actions: [{ tool: 'mediaChoice', args: { choice, rawKey }, ok: true, summary: reply }]
+          };
+        }
+      }
+    }
+
+    // 0B. Pending location permission prompt!
     if (pendingLocation) {
       if (Date.now() > pendingLocation.expiresAt) {
         pendingLocation = null;
@@ -1656,7 +1687,9 @@ try {
 
   const MUSIC_APP_RE = /spotify|apple\s*music|music\.youtube|youtubemusic|amazon\s*music|deezer|tidal|soundcloud|jiosaavn|saavn|gaana|wynk|aimp|foobar|winamp|groove|musicbee|zune/i;
   const VIDEO_APP_RE = /netflix|prime\s*video|hotstar|jiohotstar|disney|vlc|mpv|mpc-hc|mpc-be|plex|crunchyroll|potplayer|kmplayer|movies|media\s*player|kodi|stremio/i;
-  const MUSIC_CUE_RE = /\b(official\s+(?:music\s+)?video|official\s+audio|lyric(?:s|\s+video)?|ft\.?|feat\.?|remix|slowed|reverb|lo[\s\-]?fi|beats?|instrumental|ost|soundtrack|bgm|song|mashup|cover|karaoke|phonk|trap|bhangra|punjabi|bollywood|k[\s\-]?pop|j[\s\-]?pop|music|audio|mv|single|album|full\s+song|video\s+song|dance\s+version|choreography|rap|hip[\s\-]?hop|dj\s+)\b/i;
+  const MUSIC_CHANNEL_RE = /(?:^|\s)(?:vevo|t[\s\-]?series|universal\s+music|sony\s+music|saregama|zee\s+music|tips\s+official|yrf|speed\s+records|desi\s+melodies|white\s+hill\s+music|records|music\s+india|music\s+label|monstercat|ncs|nocopyrightsounds|lofi\s+girl|chilledcow|colors\s+studios|coke\s+studio)\b|-\s*topic$/i;
+  const STRONG_MUSIC_RE = /\b(official\s+music\s+video|official\s+audio|official\s+lyric(?:al|\s+video)?|lyric(?:al|\s+video)?|lyrics\s+video|full\s+song|video\s+song|audio\s+song|music\s+video|dance\s+version|karaoke|remix|slowed\s*\+?\s*reverb|mashup|cover\s+song|original\s+soundtrack|\bost\b|\bbgm\b|feat\.|ft\.|full\s+album|jukebox|lo[\s\-]?fi\s+(?:beats?|hip[\s\-]?hop|mix|playlist|radio)|phonk\s+mix|dj\s+mix|punjabi\s+song|hindi\s+song|english\s+song|bhangra\s+song)\b/i;
+  const VIDEO_CUE_RE = /\b(trained|training|coding|code|coded|programming|developer|software|python|javascript|typescript|rust|c\+\+|java\b|html|css|react|node\.?js|ai\b|llm|gpt|gemini|machine\s+learning|neural\s+network|algorithm|database|tutorial|explained|documentary|vlog|podcast|interview|review|unboxing|reaction|reacting|gameplay|playthrough|walkthrough|speedrun|highlights?|livestream|stream|news|lecture|course|lesson|crash\s+course|guide|essay|breakdown|analysis|storytime|movie|film|trailer|teaser|episode|ep\.?\s*\d+|part\s*\d+|day\s*\d+|how\s+(?:i|to|we)|i\s+(?:built|made|tried|trained|bought|tested|spent|quit|survived|coded|hacked|fixed|created|turned)|why\s+|what\s+if|challenge|experiment|diy|recipe|cooking|workout|comedy|stand[\s\-]?up|prank|tech|benchmark|comparison|vs\.?|shorts?|compilation|funny\s+moments|fails?|tips|tricks)\b/i;
 
   const DANCE_STYLES = ['pop_groove', 'bounce_hiphop', 'edm_hype', 'lofi_sway', 'rock_headbang', 'disco_twirl', 'desi_bhangra', 'kpop_sharp'];
   function pickDanceStyle(title, artist, audio, prevStyle = '') {
@@ -1799,32 +1832,49 @@ try {
     const audioActive = freshAudio && liveAudio.active;
     const s = gsmtcState;
     const playing = s.hasSession && /playing/i.test(s.status);
-    const label = `${s.title} ${s.artist} ${s.app}`;
+    const title = s.title || '';
+    const artist = s.artist || '';
+    const label = `${title} ${artist}`;
+    const rawKey = `${s.app}|${title}|${artist}`;
+    const userChoice = s.hasSession ? (mediaOverrides.get(rawKey) || '') : '';
     let kind = 'none';
+    let needsAsk = false;
+    let suggestedKind = 'video';
 
     if (playing) {
-      if (s.playbackType === 'Music' || MUSIC_APP_RE.test(s.app)) {
+      if (userChoice === 'music' || userChoice === 'video') {
+        kind = userChoice;
+        if (pendingMediaAsk?.rawKey === rawKey) pendingMediaAsk = null;
+      } else if (MUSIC_APP_RE.test(s.app)) {
+        // Dedicated music app (Spotify, Apple Music, YouTube Music, SoundCloud, etc.)
         kind = 'music';
-      } else if (VIDEO_APP_RE.test(s.app) || VIDEO_APP_RE.test(label)) {
-        kind = MUSIC_CUE_RE.test(label) ? 'music' : 'video';
-      } else if (MUSIC_CUE_RE.test(label)) {
-        kind = 'music';
-      } else if (s.playbackType === 'Video') {
+      } else if (VIDEO_APP_RE.test(s.app)) {
+        // Dedicated movie/video player (Netflix, VLC, Prime Video, Hotstar, etc.)
         kind = 'video';
-      } else if (audioActive) {
-        // Browser media with no strong label: check bass/rhythm energy
-        kind = (liveAudio.bass > 0.22 && liveAudio.energy > 0.16) ? 'music' : 'video';
+      } else {
+        // Browser or generic player: NEVER guess music from raw bass/voice tone!
+        const hasVideoCue = VIDEO_CUE_RE.test(title);
+        const hasStrongMusic = (STRONG_MUSIC_RE.test(label) || MUSIC_CHANNEL_RE.test(artist)) && !hasVideoCue;
+        if (hasStrongMusic) {
+          kind = 'music';
+        } else {
+          // Normal/ambiguous browser video (e.g. coding/tech/vlog/tutorial YouTube videos):
+          // Stay in calm watching posture and ask ONCE: "video or music?"
+          kind = 'ask';
+          suggestedKind = 'video';
+          needsAsk = true;
+          pendingMediaAsk = { rawKey, title: title || 'that', expiresAt: Date.now() + 90000 };
+        }
       }
-    } else if (audioActive && !s.hasSession) {
-      // No GSMTC session exposed (e.g., standalone web audio/local player) — react gently to real live beats!
-      if (liveAudio.bass > 0.26 && liveAudio.energy > 0.20) kind = 'music';
+    } else if (!playing && pendingMediaAsk && (!s.hasSession || pendingMediaAsk.rawKey !== rawKey)) {
+      pendingMediaAsk = null;
     }
 
-    const mediaKey = `${kind}|${s.app}|${s.title}|${s.artist}`;
+    const mediaKey = `${kind}|${rawKey}`;
     let danceStyle = '';
     if (kind === 'music') {
       if (mediaKey !== lastMediaKey || !lastDanceStyle) {
-        lastDanceStyle = pickDanceStyle(s.title, s.artist, liveAudio, lastDanceStyle);
+        lastDanceStyle = pickDanceStyle(title, artist, liveAudio, lastDanceStyle);
         lastMediaKey = mediaKey;
       }
       danceStyle = lastDanceStyle;
@@ -1836,10 +1886,13 @@ try {
       ok: true,
       enabled: true,
       kind,
+      needsAsk,
+      suggestedKind,
+      rawKey,
       playbackStatus: s.status,
       app: s.app,
-      title: s.title,
-      artist: s.artist,
+      title,
+      artist,
       danceStyle,
       mediaKey,
       audio: {
@@ -1861,12 +1914,39 @@ try {
     res.json(classifyMediaNow());
   });
 
+  app.post('/api/companion/media/choice', (req, res) => {
+    const rawKey = String(req.body?.rawKey || '').trim();
+    const choice = req.body?.choice === 'music' ? 'music' : req.body?.choice === 'video' ? 'video' : '';
+    if (!rawKey || !choice) return res.status(400).json({ ok: false, error: 'rawKey and choice required' });
+    mediaOverrides.set(rawKey, choice);
+    while (mediaOverrides.size > 120) mediaOverrides.delete(mediaOverrides.keys().next().value);
+    if (pendingMediaAsk?.rawKey === rawKey) pendingMediaAsk = null;
+    res.json({ ok: true, rawKey, choice, media: classifyMediaNow() });
+  });
+
+  app.post('/api/companion/media/test-session', (req, res) => {
+    // Allow optional local test override to clear/verify classification without mocking live playback.
+    if (req.body?.clear) {
+      pollGsmtc();
+      return res.json({ ok: true });
+    }
+    const title = String(req.body?.title || '');
+    const artist = String(req.body?.artist || '');
+    const appName = String(req.body?.app || 'Chrome');
+    const prev = gsmtcState;
+    gsmtcState = { hasSession: true, app: appName, status: 'Playing', playbackType: String(req.body?.playbackType || 'Music'), title, artist, updatedAt: Date.now() };
+    const result = classifyMediaNow();
+    gsmtcState = prev;
+    res.json(result);
+  });
+
   app.post('/api/companion/hear', async (req, res) => {
     const audioBase64 = String(req.body?.audio || '').trim();
     const mimeType = String(req.body?.mimeType || 'audio/wav');
     const followUpActive = Boolean(req.body?.followUpActive)
       || Boolean(pendingMessage && Date.now() <= pendingMessage.expiresAt)
-      || Boolean(pendingLocation && Date.now() <= pendingLocation.expiresAt);
+      || Boolean(pendingLocation && Date.now() <= pendingLocation.expiresAt)
+      || Boolean(pendingMediaAsk && Date.now() <= pendingMediaAsk.expiresAt);
     if (!audioBase64 || audioBase64.length < 200) {
       return res.json({ ok: true, empty: true, transcript: '' });
     }
