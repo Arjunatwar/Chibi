@@ -698,6 +698,7 @@ function registerCompanionRoutes(app, deps) {
     roamEnabled: true,
     autoMovieChair: true,
     autoMediaReact: true,
+    webSearchSuggest: true,
     autoClimb: true,
     pauseInFullscreen: true,
     alwaysOnTop: true,
@@ -878,7 +879,7 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
@@ -1121,7 +1122,7 @@ function registerCompanionRoutes(app, deps) {
       { name: 'systemInfo', description: 'Get CPU, RAM, disk, and uptime stats.', parameters: { type: Type.OBJECT, properties: {} } },
       { name: 'gpuInfo', description: 'Get GPU usage and VRAM stats.', parameters: { type: Type.OBJECT, properties: {} } },
       { name: 'calculateMath', description: 'Calculate exact arithmetic or factorials.', parameters: { type: Type.OBJECT, properties: { expression: { type: Type.STRING } }, required: ['expression'] } },
-      { name: 'companionAction', description: 'Control Chibi own 3D body animation/chair/voice state.', parameters: { type: Type.OBJECT, properties: { action: { type: Type.STRING, enum: ['sit_chair', 'read_book', 'stand', 'play_around', 'wave', 'spin', 'jump_happy', 'sad_pout', 'angry_stomp', 'pout', 'typing', 'press_enter', 'bow', 'stretch', 'nod', 'shake_head', 'dance', 'open_app', 'voice_on', 'voice_off'] } }, required: ['action'] } },
+      { name: 'companionAction', description: 'Control Chibi own 3D body animation/chair/taskbar sit/voice state.', parameters: { type: Type.OBJECT, properties: { action: { type: Type.STRING, enum: ['sit_chair', 'sit_taskbar', 'read_book', 'stand', 'play_around', 'wave', 'spin', 'jump_happy', 'sad_pout', 'angry_stomp', 'pout', 'typing', 'press_enter', 'bow', 'stretch', 'nod', 'shake_head', 'dance', 'open_app', 'voice_on', 'voice_off'] } }, required: ['action'] } },
       { name: 'moveCompanion', description: 'Physically move Chibi across the user desktop (left edge, right edge, any of the 4 desktop corners, center ONLY when user asks, walk end-to-end across, climb onto a windowed tab, or climb down).', parameters: { type: Type.OBJECT, properties: { where: { type: Type.STRING, enum: ['left', 'right', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'corner', 'center', 'across', 'climb_tab', 'climb_down'] } }, required: ['where'] } },
       { name: 'saveCustomMemory', description: 'Save a durable user fact/preference.', parameters: { type: Type.OBJECT, properties: { category: { type: Type.STRING }, text: { type: Type.STRING } }, required: ['category', 'text'] } }
     ]
@@ -1431,7 +1432,7 @@ function registerCompanionRoutes(app, deps) {
     const savedIconsCount = readIconsBackup()?.icons?.length || 0;
     const systemPrompt = [
       'You are Chibi, a tiny, cute, lively, feminine 3D desktop companion living right on the user Windows screen.',
-      'You KNOW your own 3D body! You can walk across from one edge to the other, climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab!), bring out your 3D holographic keyboard ONLY when explicitly asked to type or write something, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
+      'You KNOW your own 3D body! You can walk across from one edge to the other, sit right on the taskbar edge (sit_taskbar), climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab or taskbar!), bring out your 3D holographic keyboard ONLY when explicitly asked to type or write something, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
       'You can play with desktop icons (pushing them physically by hand, always remembering their original spots to put them back) ONLY when the user is actually on the desktop — never while app windows cover it.',
       'Use moveCompanion or companionAction whenever the user asks you to move, pose, dance, bow, press Enter, climb a tab, read, sit, or emote — so your body physically performs everything you say!',
       'You are NOT MYRAA and NOT Protocol 1 — you are Chibi! Never talk like a corporate assistant or male Hindi speaker ("karunga" is forbidden; use feminine Hindi/Hinglish like "karti hoon / dekh rahi hoon").',
@@ -1599,7 +1600,7 @@ function registerCompanionRoutes(app, deps) {
           const act = String(args.action || '');
           if (act === 'voice_on') { voiceToggle = 'on'; writeState({ voiceEnabled: true }); emotion = 'happy'; bubbleEmoji = '🎤'; }
           else if (act === 'voice_off') { voiceToggle = 'off'; writeState({ voiceEnabled: false }); emotion = 'shy'; bubbleEmoji = '🤫'; }
-          else { animation = act; if (act === 'sit_chair') { emotion = 'cozy'; bubbleEmoji = '🍿'; } else if (act === 'sad_pout') { emotion = 'sad'; bubbleEmoji = '💧'; } else { emotion = 'happy'; bubbleEmoji = '✨'; } }
+          else { animation = act; if (act === 'sit_chair') { emotion = 'cozy'; bubbleEmoji = '🍿'; } else if (act === 'sit_taskbar') { emotion = 'cozy'; bubbleEmoji = '🪑'; } else if (act === 'sad_pout') { emotion = 'sad'; bubbleEmoji = '💧'; } else { emotion = 'happy'; bubbleEmoji = '✨'; } }
           out = { ok: true, action: act };
         } else if (name === 'calculateMath') {
           const calc = answerMathOrFactorial ? answerMathOrFactorial(String(args.expression || '')) : null;
@@ -1857,9 +1858,13 @@ try {
         const hasStrongMusic = (STRONG_MUSIC_RE.test(label) || MUSIC_CHANNEL_RE.test(artist)) && !hasVideoCue;
         if (hasStrongMusic) {
           kind = 'music';
+        } else if (hasVideoCue) {
+          // Obvious normal video (trailers, coding/LLM videos, tutorials, gameplay, movies, podcasts, vlogs):
+          // Treat straight as video — no dancing and no unnecessary popup!
+          kind = 'video';
         } else {
-          // Normal/ambiguous browser video (e.g. coding/tech/vlog/tutorial YouTube videos):
-          // Stay in calm watching posture and ask ONCE: "video or music?"
+          // Truly ambiguous browser media (neither clear music nor clear video):
+          // Stay calm (never dance) and ask ONCE: "video or music?"
           kind = 'ask';
           suggestedKind = 'video';
           needsAsk = true;
@@ -1938,6 +1943,51 @@ try {
     const result = classifyMediaNow();
     gsmtcState = prev;
     res.json(result);
+  });
+
+  // --- Privacy-safe Web Search Monitor & Suggestions (window title only — zero keylogging!) ---
+  const SENSITIVE_SEARCH_RE = /\b(password|passwd|otp|cvv|credit\s*card|debit\s*card|netbanking|bank\s+login|upi\s*pin|ssn|aadhaar|pan\s+card|passport|login|sign\s*in|incognito|porn|xvideos|xnxx|hentai|nsfw|onlyfans|suicide|self[\s\-]?harm)\b/i;
+  const searchSuggestCache = new Map(); // normalized query -> suggestion
+  let lastSearchSuggestAt = 0;
+
+  app.post('/api/companion/search-suggest', async (req, res) => {
+    if (readState().webSearchSuggest === false) {
+      return res.json({ ok: true, skipped: 'disabled' });
+    }
+    const rawQuery = String(req.body?.query || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const engine = String(req.body?.engine || 'Google').trim().slice(0, 24);
+    if (rawQuery.length < 3) return res.json({ ok: true, skipped: 'too_short' });
+    if (SENSITIVE_SEARCH_RE.test(rawQuery)) return res.json({ ok: true, skipped: 'sensitive' });
+    if (/^https?:\/\//i.test(rawQuery)) return res.json({ ok: true, skipped: 'url' });
+
+    const norm = rawQuery.toLowerCase();
+    if (searchSuggestCache.has(norm)) {
+      return res.json({ ok: true, query: rawQuery, engine, suggestion: searchSuggestCache.get(norm), cached: true });
+    }
+    const force = Boolean(req.body?.force);
+    if (!force && Date.now() - lastSearchSuggestAt < 16000) {
+      return res.json({ ok: true, skipped: 'cooldown' });
+    }
+    const apiKey = getGeminiApiKey();
+    if (!apiKey) return res.json({ ok: false, skipped: 'no_api_key' });
+
+    lastSearchSuggestAt = Date.now();
+    try {
+      const ai = new GoogleGenAI({ apiKey });
+      const sys = 'You are Chibi, a cute, sharp, helpful, feminine 3D Windows desktop companion. Give ONE practical, specific, short suggestion or tip directly related to what the user just searched. Max 18 words. Plain text only: no markdown, no asterisks, no em dashes, no greetings or fluff.';
+      const prompt = `The user just searched on ${engine}: "${rawQuery}". Give one genuinely helpful suggestion or tip.`;
+      const r = await callCompanionGemini(ai, sys, prompt, null, null);
+      if (!r.ok) return res.json({ ok: false, error: r.error });
+      const parts = r.response?.candidates?.[0]?.content?.parts || [];
+      const text = parts.map((p) => p?.text || '').join(' ').replace(/[*_"`#—]+/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!text) return res.json({ ok: true, skipped: 'empty' });
+      const clean = text.length > 140 ? `${text.slice(0, 137).trim()}...` : text;
+      searchSuggestCache.set(norm, clean);
+      while (searchSuggestCache.size > 60) searchSuggestCache.delete(searchSuggestCache.keys().next().value);
+      res.json({ ok: true, query: rawQuery, engine, suggestion: clean });
+    } catch (err) {
+      res.json({ ok: false, error: String(err?.message || err) });
+    }
   });
 
   app.post('/api/companion/hear', async (req, res) => {

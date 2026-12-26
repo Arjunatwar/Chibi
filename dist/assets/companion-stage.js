@@ -487,6 +487,7 @@ const state = {
   // Settings synced with Settings window
   autoMovieChair: true,
   autoMediaReact: true,
+  webSearchSuggest: true,
   autoClimb: true,
   pauseInFullscreen: true,
   alwaysOnTop: true,
@@ -534,6 +535,10 @@ const state = {
   lastVideoReactAt: 0,
   videoSpikeUntil: 0,
   mediaTestOverride: null, // optional test hook for visual verification
+  seenSearchKeys: new Set(),
+  pendingSearchTimer: null,
+  lastSearchSuggestAt: 0,
+  searchSuggestBusy: false,
   followUpUntil: 0,
   menuOpen: false, chatOpen: false,
   idleNextAt: performance.now() + 7500,
@@ -554,6 +559,7 @@ state.chairWanted = false; state.bookWanted = false; state.kbWanted = false; sta
 function restingAnimForPosture() {
   if (state.posture === 'perch' && state.anchorHwnd !== null) return 'sit_edge';
   if (state.posture === 'chair') return 'sit_chair';
+  if (state.posture === 'taskbar_sit') return 'sit_taskbar';
   return 'idle';
 }
 
@@ -788,6 +794,20 @@ function startClimbDown(afterAction = null, silent = false) {
   return true;
 }
 
+function sitTaskbar(silent = false, durationMs = 0, priority = PRIO.AUTO) {
+  if (state.posture === 'perch') {
+    return startClimbDown(() => sitTaskbar(silent, durationMs, Math.max(priority, PRIO.USER)), silent);
+  }
+  if (state.animPriority >= PRIO.TRANS && priority < PRIO.TRANS) return false;
+  state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
+  state.posture = 'taskbar_sit';
+  state.winY = floorWinY(); pushWindowPos(true);
+  startAnim('sit_taskbar', durationMs, priority, priority >= PRIO.USER);
+  setMood('cozy', 24000);
+  if (!silent) showBubble(pick(['Sitting right on the taskbar~', 'Cozy taskbar spot!', 'Feet kicking off the edge~']), 'cozy', '✨', 2800);
+  return true;
+}
+
 function sitChair(silent = false, forMovie = false, durationMs = 15000, priority = PRIO.AUTO) {
   if (state.posture === 'perch') {
     return startClimbDown(() => sitChair(silent, forMovie, durationMs, Math.max(priority, PRIO.USER)), silent);
@@ -958,6 +978,57 @@ function findLandingWindowBelow(curHipsY, centerX) {
   return best;
 }
 
+function extractWebSearch(rawTitle) {
+  const t = String(rawTitle || '').trim();
+  if (!t || !/\b(google chrome|microsoft edge|mozilla firefox|brave|opera|vivaldi|arc)\b/i.test(t)) return null;
+  // Strip browser suffix & unread tab badge like "(5) "
+  let core = t
+    .replace(/\s*[-–—]\s*(Google Chrome|Microsoft Edge|Mozilla Firefox|Brave|Opera|Vivaldi|Arc)(?:\s*\(.*\))?\s*$/i, '')
+    .replace(/^\(\d+\+?\)\s*/, '')
+    .trim();
+  let m = core.match(/^(.+?)\s*[-–—]\s*Google Search$/i);
+  if (m) return { engine: 'Google', query: m[1].trim() };
+  m = core.match(/^(.+?)\s*[-–—]\s*Search$/i);
+  if (m && /edge|bing/i.test(t)) return { engine: 'Bing', query: m[1].trim() };
+  m = core.match(/^(.+?)\s+at\s+DuckDuckGo$/i) || core.match(/^(.+?)\s*[-–—]\s*DuckDuckGo$/i);
+  if (m) return { engine: 'DuckDuckGo', query: m[1].trim() };
+  m = core.match(/^(.+?)\s*[-–—]\s*Brave Search$/i);
+  if (m) return { engine: 'Brave Search', query: m[1].trim() };
+  m = core.match(/^(.+?)\s*[-–—]\s*Yahoo Search Results?$/i);
+  if (m) return { engine: 'Yahoo', query: m[1].trim() };
+  m = core.match(/^Search\s*[·\-–]\s*(.+)$/i);
+  if (m) return { engine: 'GitHub', query: m[1].trim() };
+  return null;
+}
+
+async function triggerSearchSuggestion(query, engine, force = false) {
+  if (state.paused || state.searchSuggestBusy || !state.webSearchSuggest) return null;
+  if (!force && (state.isDragging || state.chatOpen || state.menuOpen)) return null;
+  state.searchSuggestBusy = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/companion/search-suggest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, engine, force })
+    });
+    const j = await res.json();
+    if (j?.ok && j.suggestion && !state.paused && !state.chatOpen) {
+      state.lastSearchSuggestAt = performance.now();
+      setMood('curious', 12000);
+      showBubble(j.suggestion, 'curious', '💡', 8600);
+      spawnParticles(['💡', '✨'], 2);
+      if (state.animPriority <= PRIO.REST && state.posture === 'floor') {
+        startAnim('nod', 1200, PRIO.AUTO, false);
+      }
+    }
+    return j;
+  } catch {
+    return null;
+  } finally {
+    state.searchSuggestBusy = false;
+  }
+}
+
 async function pollWindows() {
   if (state.paused) return;
   try {
@@ -1008,6 +1079,24 @@ async function pollWindows() {
     const detected = Boolean(active && !EDITOR_RE.test(active.title || '') && MOVIE_RE.test(active.title || ''));
     const wasMovie = state.movieMode;
     state.movieMode = detected; state.movieTitle = detected ? active.title : '';
+
+    // Privacy-safe Web Search Monitor (reads active browser search title only — works even when maximized!)
+    if (state.webSearchSuggest && !state.isDragging && !state.chatOpen && !state.menuOpen) {
+      const fg = list.find((w) => w.active && !w.minimized);
+      const hit = fg?.title ? extractWebSearch(fg.title) : null;
+      if (hit && hit.query.length >= 3) {
+        const key = `${hit.engine}|${hit.query.toLowerCase()}`;
+        const nowS = performance.now();
+        if (!state.seenSearchKeys.has(key) && (nowS - state.lastSearchSuggestAt > 18000)) {
+          state.seenSearchKeys.add(key);
+          if (state.seenSearchKeys.size > 100) state.seenSearchKeys.clear();
+          clearTimeout(state.pendingSearchTimer);
+          state.pendingSearchTimer = setTimeout(() => {
+            void triggerSearchSuggestion(hit.query, hit.engine, false);
+          }, 950);
+        }
+      }
+    }
     if (detected && !wasMovie && state.autoMovieChair && state.posture === 'floor' && state.animPriority <= PRIO.AUTO && !state.isDragging) {
       sitChair(false, true, 0, PRIO.AUTO);
     } else if (!detected && wasMovie && state.posture === 'chair' && state.anim === 'sit_chair') {
@@ -1144,6 +1233,7 @@ function applyBackendAnim(anim, targetNormX, moveTo = null) {
     return;
   }
   if (anim === 'sit_chair') { sitChair(true, state.movieMode, state.movieMode ? 0 : 15000, PRIO.USER); return; }
+  if (anim === 'sit_taskbar') { sitTaskbar(true, 0, PRIO.USER); return; }
   if (anim === 'stand') { standUp(true, PRIO.USER); return; }
   if (anim === 'read_book') { readBook(true, PRIO.USER); return; }
 
@@ -1169,6 +1259,7 @@ async function syncSettings() {
     if (Number.isFinite(Number(st.scale)) && Math.abs(st.scale - state.scale) > 0.01) setScale(st.scale, false);
     if (typeof st.autoMovieChair === 'boolean') state.autoMovieChair = st.autoMovieChair;
     if (typeof st.autoMediaReact === 'boolean') state.autoMediaReact = st.autoMediaReact;
+    if (typeof st.webSearchSuggest === 'boolean') state.webSearchSuggest = st.webSearchSuggest;
     if (typeof st.autoClimb === 'boolean') state.autoClimb = st.autoClimb;
     if (typeof st.cursorReact === 'boolean') state.cursorReact = st.cursorReact;
     if (typeof st.iconPlay === 'boolean') state.iconPlay = st.iconPlay;
@@ -1530,6 +1621,9 @@ function openMenu(clientX, clientY) {
 
   for (const item of [
     ['💬 Chat', () => openChat()],
+    state.posture === 'taskbar_sit'
+      ? ['🧍 Stand Up', () => standUp(false, PRIO.USER)]
+      : ['🪑 Sit on Taskbar', () => sitTaskbar(false, 0, PRIO.USER)],
     'size',
     [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => (state.voiceEnabled ? stopVoice() : startVoice())],
     'hr',
@@ -1699,9 +1793,18 @@ function pickAutonomousActivity(now) {
   // On chair (non-movie): read a book or get up gently
   if (state.posture === 'chair') {
     const r = Math.random();
-    if (r < 0.45) readBook(false, PRIO.AUTO);
-    else standUp(true, PRIO.AUTO);
+    if (r < 0.45 && state.mediaKind !== 'video' && state.mediaKind !== 'ask') readBook(false, PRIO.AUTO);
+    else if (!state.movieMode) standUp(true, PRIO.AUTO);
     state.idleNextAt = now + 16000 + Math.random() * 8000;
+    return;
+  }
+
+  // Sitting right on the taskbar edge: stay cozy, occasionally read (if not watching), or stand up!
+  if (state.posture === 'taskbar_sit') {
+    const r = Math.random();
+    if (r < 0.35 && state.mediaKind !== 'video' && state.mediaKind !== 'ask') readBook(false, PRIO.AUTO);
+    else if (r > 0.72) standUp(true, PRIO.AUTO);
+    state.idleNextAt = now + 16000 + Math.random() * 9000;
     return;
   }
 
@@ -1711,11 +1814,23 @@ function pickAutonomousActivity(now) {
     return;
   }
   const r = Math.random();
-  if (state.autoClimb && r < 0.30 && climbRandomTab()) {
+  if (state.mediaKind === 'ask' || state.mediaKind === 'video') {
+    // Never pull out a random book while watching/asking about a video!
+    if (state.autoMovieChair && state.mediaKind === 'video') sitChair(false, true, 0, PRIO.AUTO);
+    else if (state.posture === 'floor') sitTaskbar(true, 0, PRIO.AUTO);
+    state.idleNextAt = now + 22000;
+    return;
+  }
+  if (state.autoClimb && r < 0.28 && climbRandomTab()) {
     state.idleNextAt = now + 24000 + Math.random() * 10000;
     return;
   }
-  if (r < 0.48) {
+  if (r < 0.46) {
+    sitTaskbar(true, 0, PRIO.AUTO);
+    state.idleNextAt = now + 18000 + Math.random() * 8000;
+    return;
+  }
+  if (r < 0.62) {
     readBook(false, PRIO.AUTO);
     state.idleNextAt = now + 20000;
     return;
@@ -1814,8 +1929,8 @@ async function pollMedia() {
 
     // Track change or music start -> dance ONLY on confirmed music; ask ONCE on ambiguous/normal browser videos!
     if (state.mediaKind === 'music') {
-      if (state.posture === 'chair' && state.animPriority <= PRIO.AUTO) {
-        standUp(true, PRIO.AUTO);
+      if (state.posture === 'chair' || state.posture === 'taskbar_sit') {
+        if (state.animPriority <= PRIO.AUTO) standUp(true, PRIO.AUTO);
       }
       if (state.mediaKey !== state.lastMediaBubbleKey) {
         state.lastMediaBubbleKey = state.mediaKey;
@@ -1829,8 +1944,10 @@ async function pollMedia() {
         if (state.anim !== 'dance_music') startAnim('dance_music', 0, PRIO.AUTO, true);
       }
     } else if (state.mediaKind === 'ask') {
-      // NEVER dance on normal/ambiguous browser videos! Ask once and default to quiet video watching.
-      if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      // NEVER dance or keep holding a book on ambiguous browser media! Ask once in calm seated posture.
+      if (state.anim === 'dance_music' || state.anim === 'read_book') {
+        startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      }
       const rk = m.rawKey || state.mediaKey;
       if (rk && !state.askedMediaKeys.has(rk) && !state.isDragging && !state.chatOpen) {
         state.askedMediaKeys.add(rk);
@@ -1840,8 +1957,10 @@ async function pollMedia() {
         showMediaAskBubble(rk, state.mediaTitle);
       }
     } else if (state.mediaKind === 'video') {
-      if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
-      if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && state.posture === 'floor' && state.animPriority <= PRIO.AUTO && !state.isDragging) {
+      if (state.anim === 'dance_music' || state.anim === 'read_book') {
+        startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
+      }
+      if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && state.animPriority <= PRIO.AUTO && !state.isDragging) {
         sitChair(false, true, 0, PRIO.AUTO);
       }
       state.movieMode = true;
@@ -2338,6 +2457,12 @@ function animate(nowMs) {
       rootYaw = MODEL_YAW_OFFSET + 0.30; rootY = 0.148; rootZ = 0.088;
       lulX = -1.46; rulX = -1.46;
       lllX = 1.44 + Math.sin(tClock * 2.1) * 0.08; rllX = 1.44 - Math.sin(tClock * 2.1) * 0.08;
+    } else if (state.posture === 'taskbar_sit') {
+      // Hips rest flush right on the Windows taskbar edge with knees bent forward & feet playfully kicking!
+      rootYaw = MODEL_YAW_OFFSET; rootY = -0.132; rootZ = 0.068;
+      lulX = -1.42; rulX = -1.42;
+      lllX = 1.30 + Math.sin(tClock * 2.7) * 0.14; rllX = 1.30 - Math.sin(tClock * 2.7) * 0.14;
+      lfX = 0.16 + Math.sin(tClock * 2.7) * 0.12; rfX = 0.16 - Math.sin(tClock * 2.7) * 0.12;
     } else if (state.posture === 'perch') {
       rootYaw = MODEL_YAW_OFFSET; rootY = -0.055; rootZ = 0.045;
       lulX = -1.38; rulX = -1.38;
@@ -2423,6 +2548,19 @@ function animate(nowMs) {
         lhX = Math.sin(tClock * 1.4) * 0.08; rhX = -Math.sin(tClock * 1.4) * 0.08;
         lfX = Math.sin(tClock * 2.1) * 0.14; rfX = -Math.sin(tClock * 2.1) * 0.14;
       }
+      allowCursorTrack = true;
+      break;
+    }
+    case 'sit_taskbar': {
+      applyPostureBase();
+      spineX = 0.05 + breath * 0.018;
+      spineZ = Math.sin(tClock * 0.8) * 0.024;
+      headY = Math.sin(tClock * 0.78) * 0.14;
+      headZ = Math.sin(tClock * 0.55) * 0.055;
+      headX = state.mood === 'sleepy' ? 0.18 : 0.02;
+      // Cute relaxed hands braced gently beside her hips on the taskbar edge!
+      laX = -0.18; raX = -0.18; laZ = -0.34; raZ = 0.34;
+      lfaX = -0.26; rfaX = -0.26; lhX = 0.18; rhX = 0.18;
       allowCursorTrack = true;
       break;
     }
@@ -3184,6 +3322,7 @@ window.__kira = {
   resetPose: () => { for (const k of Object.keys(toyOverrides)) delete toyOverrides[k]; },
   openChat,
   sitChair: () => sitChair(false, false, 16000, PRIO.USER),
+  sitTaskbar: () => sitTaskbar(false, 0, PRIO.USER),
   readBook: () => readBook(false, PRIO.USER),
   typeWork: () => startAnim('typing', 8000, PRIO.USER, false),
   openAppAnim: () => startAnim('open_app', 4500, PRIO.USER, false),
@@ -3246,6 +3385,7 @@ window.__kira = {
     startAnim('idle', 0, PRIO.REST, true);
   },
   speakTest: (ms = 2400) => { state.talkUntil = performance.now() + ms; },
+  testSearchSuggest: (query, engine = 'Google') => triggerSearchSuggestion(query, engine, true),
   say: (text, mood = 'neutral', emoji = '') => showBubble(text, mood, emoji, 4800),
   state: () => ({
     posture: state.posture,

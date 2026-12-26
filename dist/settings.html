@@ -198,6 +198,13 @@
             </div>
             <div class="row">
               <div>
+                <div class="row-label">Web Search Suggestions</div>
+                <div class="row-desc">Reads only browser search titles (Google, Bing, DuckDuckGo) to offer a quick tip.</div>
+              </div>
+              <label class="switch"><input id="webSearchSuggest" type="checkbox" /><span class="slider"></span></label>
+            </div>
+            <div class="row">
+              <div>
                 <div class="row-label">Auto Movie Chair</div>
                 <div class="row-desc">Pulls out her chair when a windowed video player is active.</div>
               </div>
@@ -290,7 +297,7 @@
         return res.json();
       }
 
-      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'directTextSend', 'locationEnabled'];
+      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'directTextSend', 'locationEnabled'];
 
       async function loadConfig() {
         try {
