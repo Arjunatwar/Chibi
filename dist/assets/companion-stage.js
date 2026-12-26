@@ -566,40 +566,102 @@ function restingAnimForPosture() {
   return 'idle';
 }
 
+function getMonitors() {
+  const list = Array.isArray(state.screen?.monitors)
+    ? state.screen.monitors.filter((m) => m && Number.isFinite(m.x) && Number.isFinite(m.y) && m.w > 200 && m.h > 200)
+    : [];
+  if (list.length) return list.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+  return [{ x: state.screen.x, y: state.screen.y, w: state.screen.w, h: state.screen.h, primary: true }];
+}
+function monitorAtX(cx = state.winX + WIN_W / 2) {
+  const mons = getMonitors();
+  for (const m of mons) {
+    if (cx >= m.x && cx <= m.x + m.w) return m;
+  }
+  let best = mons[0];
+  let bestDist = Infinity;
+  for (const m of mons) {
+    const dist = cx < m.x ? (m.x - cx) : (cx - (m.x + m.w));
+    if (dist < bestDist) { bestDist = dist; best = m; }
+  }
+  return best;
+}
+function virtualXBounds() {
+  const mons = getMonitors();
+  let minX = Infinity, maxX = -Infinity;
+  for (const m of mons) {
+    if (m.x < minX) minX = m.x;
+    if (m.x + m.w > maxX) maxX = m.x + m.w;
+  }
+  return { minX, maxX };
+}
+function monitorIndexAtX(cx = state.winX + WIN_W / 2) {
+  const mons = getMonitors();
+  const cur = monitorAtX(cx);
+  const idx = mons.findIndex((m) => m.x === cur.x && m.y === cur.y);
+  return idx >= 0 ? idx : 0;
+}
 function hipsEdgeOffsetPx() { return Math.round(0.14 * PX_PER_UNIT * state.scale); }
 function sitEdgeHipsScreenY() { return FEET_SCREEN_Y - hipsEdgeOffsetPx(); }
-function floorWinY() { return state.screen.y + state.screen.h - WIN_H; }
-function sidePadPx() { return Math.round(WIN_W / 2 - 58 * state.scale); }
-function topCornerWinY() {
-  const headTopFromTop = FEET_SCREEN_Y - 1.02 * PX_PER_UNIT * state.scale;
-  return state.screen.y - Math.round(headTopFromTop - 6);
+function floorWinYAt(cx = state.winX + WIN_W / 2) {
+  const m = monitorAtX(cx);
+  return m.y + m.h - WIN_H;
 }
+function floorWinY() { return floorWinYAt(state.winX + WIN_W / 2); }
+function sidePadPx() { return Math.round(WIN_W / 2 - 58 * state.scale); }
+function topCornerWinYAt(cx = state.winX + WIN_W / 2) {
+  const m = monitorAtX(cx);
+  const headTopFromTop = FEET_SCREEN_Y - 1.02 * PX_PER_UNIT * state.scale;
+  return m.y - Math.round(headTopFromTop - 6);
+}
+function topCornerWinY() { return topCornerWinYAt(state.winX + WIN_W / 2); }
 function clampWinX(x) {
   const pad = sidePadPx();
-  return clamp(x, state.screen.x - pad, state.screen.x + state.screen.w - WIN_W + pad);
+  const { minX, maxX } = virtualXBounds();
+  return clamp(x, minX - pad, maxX - WIN_W + pad);
 }
-function clampWinY(y) {
-  return clamp(y, topCornerWinY(), floorWinY());
+function clampWinY(y, cx = state.winX + WIN_W / 2) {
+  return clamp(y, topCornerWinYAt(cx), floorWinYAt(cx));
 }
 function cornerCoords(where) {
   const pad = sidePadPx();
-  const leftX = state.screen.x - pad + 4;
-  const rightX = state.screen.x + state.screen.w - WIN_W + pad - 4;
-  if (where === 'top_left') return { x: leftX, y: topCornerWinY(), topCorner: true };
-  if (where === 'top_right') return { x: rightX, y: topCornerWinY(), topCorner: true };
-  if (where === 'bottom_left') return { x: leftX, y: floorWinY(), topCorner: false };
-  return { x: rightX, y: floorWinY(), topCorner: false };
+  const mons = getMonitors();
+  const leftMon = mons[0];
+  const rightMon = mons[mons.length - 1];
+  const leftX = leftMon.x - pad + 4;
+  const rightX = rightMon.x + rightMon.w - WIN_W + pad - 4;
+  if (where === 'top_left') return { x: leftX, y: topCornerWinYAt(leftMon.x + 10), topCorner: true };
+  if (where === 'top_right') return { x: rightX, y: topCornerWinYAt(rightMon.x + rightMon.w - 10), topCorner: true };
+  if (where === 'bottom_left') return { x: leftX, y: floorWinYAt(leftMon.x + 10), topCorner: false };
+  return { x: rightX, y: floorWinYAt(rightMon.x + rightMon.w - 10), topCorner: false };
 }
 
-// STRICT edge-only X target picker — reaches true desktop left/right corners, never camps in center!
-function pickEdgeX(preferredSide = null) {
+// STRICT edge-only X target picker — spans all connected monitors, never camps in center!
+function pickEdgeX(preferredSide = null, targetMon = null) {
   const pad = sidePadPx();
-  const leftMin = state.screen.x - pad + 4;
-  const leftMax = state.screen.x + Math.max(12, Math.round(state.screen.w * 0.08));
-  const rightMin = state.screen.x + state.screen.w - WIN_W - Math.max(12, Math.round(state.screen.w * 0.06));
-  const rightMax = state.screen.x + state.screen.w - WIN_W + pad - 4;
+  const mons = getMonitors();
   const curCenter = state.winX + WIN_W / 2;
-  const onLeft = curCenter < state.screen.x + state.screen.w / 2;
+  const curMon = monitorAtX(curCenter);
+  let mon = targetMon || curMon;
+  if (!targetMon && mons.length > 1) {
+    if (preferredSide === 'other_monitor') {
+      const others = mons.filter((m) => m.x !== curMon.x || m.y !== curMon.y);
+      mon = others.length ? pick(others) : curMon;
+      preferredSide = null;
+    } else if (preferredSide === 'left') {
+      mon = mons[0];
+    } else if (preferredSide === 'right') {
+      mon = mons[mons.length - 1];
+    } else if (Math.random() < 0.38) {
+      const others = mons.filter((m) => m.x !== curMon.x || m.y !== curMon.y);
+      if (others.length) mon = pick(others);
+    }
+  }
+  const leftMin = mon.x - pad + 4;
+  const leftMax = mon.x + Math.max(12, Math.round(mon.w * 0.08));
+  const rightMin = mon.x + mon.w - WIN_W - Math.max(12, Math.round(mon.w * 0.06));
+  const rightMax = mon.x + mon.w - WIN_W + pad - 4;
+  const onLeft = curCenter < mon.x + mon.w / 2;
   const side = preferredSide || (Math.random() < 0.72 ? (onLeft ? 'left' : 'right') : (onLeft ? 'right' : 'left'));
   const raw = side === 'left'
     ? leftMin + Math.random() * Math.max(1, leftMax - leftMin)
@@ -619,7 +681,8 @@ function setScale(nextScale, save = true) {
   stageGroup.scale.setScalar(state.scale);
   updateBubblePosition();
   if (state.posture === 'perch' && state.anchorHwnd !== null) {
-    state.winY = clamp(state.anchorWinY - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY());
+    const mon = monitorAtX(state.winX + WIN_W / 2);
+    state.winY = clamp(state.anchorWinY - sitEdgeHipsScreenY(), mon.y - sitEdgeHipsScreenY() + 10, mon.y + mon.h - WIN_H);
     pushWindowPos(true);
   }
   reportHitRects(true);
@@ -940,7 +1003,8 @@ function triggerAngryFall(reasonLine = null) {
 
 function isClimbableWindowed(w) {
   if (!w || w.minimized || w.maximized || w.w < 240 || w.h < 140) return false;
-  return w.y >= state.screen.y + 45 && (w.y - sitEdgeHipsScreenY()) < floorWinY() - 36;
+  const m = monitorAtX(w.x + w.w / 2);
+  return w.y >= m.y + 45 && (w.y - sitEdgeHipsScreenY()) < (m.y + m.h - WIN_H) - 36;
 }
 
 function climbWindow(win, customMsg = null, priority = PRIO.AUTO) {
@@ -950,15 +1014,16 @@ function climbWindow(win, customMsg = null, priority = PRIO.AUTO) {
   clearAnchor();
   state.posture = 'floor';
   state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
+  const m = monitorAtX(win.x + win.w / 2);
   // Sit near the LEFT or RIGHT corner of the window titlebar — avoids center & close buttons!
-  const preferRight = (win.x + win.w / 2) > (state.screen.x + state.screen.w / 2);
+  const preferRight = (win.x + win.w / 2) > (m.x + m.w / 2);
   const rawSeatX = preferRight
     ? Math.max(win.x + 70, win.x + win.w - 190)
     : Math.min(win.x + win.w - 170, win.x + 92);
   state.climbTarget = {
     hwnd: win.hwnd,
     targetX: clampWinX(rawSeatX - WIN_W / 2),
-    targetY: clamp(win.y - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY()),
+    targetY: clamp(win.y - sitEdgeHipsScreenY(), m.y - sitEdgeHipsScreenY() + 10, m.y + m.h - WIN_H),
     winX: win.x, winY: win.y, w: win.w,
     phase: 'walk_to_x'
   };
@@ -993,10 +1058,11 @@ const MOVIE_RE = /\b(netflix|prime video|amazon prime|hotstar|jiohotstar|disney\
 const EDITOR_RE = /visual studio code|antigravity|powershell|cmd\.exe|terminal|notepad|cursor/i;
 
 function findLandingWindowBelow(curHipsY, centerX) {
+  const m = monitorAtX(centerX);
   let best = null;
   for (const w of state.windows) {
     if (w.minimized || w.maximized || w.w < 180) continue;
-    if (w.y >= curHipsY - 12 && w.y <= state.screen.y + state.screen.h - 40 && centerX >= w.x + 24 && centerX <= w.x + w.w - 24) {
+    if (w.y >= curHipsY - 12 && w.y <= m.y + m.h - 40 && centerX >= w.x + 24 && centerX <= w.x + w.w - 24) {
       if (!best || w.y < best.y) best = w;
     }
   }
@@ -1121,7 +1187,8 @@ async function pollWindows() {
           state.anchorMissed = 0;
           if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) {
             state.winX = clampWinX(state.winX + dx);
-            state.winY = clamp(state.winY + dy, state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY());
+            const mon = monitorAtX(state.winX + WIN_W / 2);
+            state.winY = clamp(state.winY + dy, mon.y - sitEdgeHipsScreenY() + 10, mon.y + mon.h - WIN_H);
             state.anchorWinX = found.x; state.anchorWinY = found.y;
             pushWindowPos(true);
           }
@@ -1224,14 +1291,32 @@ function moveToWhere(where, targetNormX = null) {
     }
 
     let destX;
-    if (where === 'center') destX = clampWinX(state.screen.x + state.screen.w * 0.5 - WIN_W / 2);
+    const mons = getMonitors();
+    const curMon = monitorAtX(state.winX + WIN_W / 2);
+    const monNumMatch = /^monitor_(\d+)$/.exec(String(where || ''));
+    if (where === 'other_monitor' || where === 'next_monitor') {
+      if (mons.length > 1) {
+        destX = pickEdgeX('other_monitor');
+      } else {
+        showBubble('I only see one monitor right now~', 'curious', '🖥️', 2600);
+        return;
+      }
+    } else if (monNumMatch) {
+      const idx = clamp(parseInt(monNumMatch[1], 10) - 1, 0, mons.length - 1);
+      if (mons.length <= 1 && parseInt(monNumMatch[1], 10) > 1) {
+        showBubble('I only see one monitor right now~', 'curious', '🖥️', 2600);
+        return;
+      }
+      destX = pickEdgeX(null, mons[idx]);
+    } else if (where === 'center') destX = clampWinX(curMon.x + curMon.w * 0.5 - WIN_W / 2);
     else if (where === 'left') destX = cornerCoords('bottom_left').x;
     else if (where === 'right') destX = cornerCoords('bottom_right').x;
     else if (where === 'across') {
-      const onLeft = (state.winX + WIN_W / 2) < (state.screen.x + state.screen.w / 2);
+      const vb = virtualXBounds();
+      const onLeft = (state.winX + WIN_W / 2) < (vb.minX + vb.maxX) / 2;
       destX = cornerCoords(onLeft ? 'bottom_right' : 'bottom_left').x;
     } else if (Number.isFinite(targetNormX)) {
-      destX = targetNormX < 0.25 ? cornerCoords('bottom_left').x : targetNormX > 0.75 ? cornerCoords('bottom_right').x : clampWinX(state.screen.x + state.screen.w * targetNormX - WIN_W / 2);
+      destX = targetNormX < 0.25 ? cornerCoords('bottom_left').x : targetNormX > 0.75 ? cornerCoords('bottom_right').x : clampWinX(curMon.x + curMon.w * targetNormX - WIN_W / 2);
     } else destX = pickEdgeX();
     state.posture = 'floor';
     state.winY = floorWinY();
@@ -1787,7 +1872,7 @@ window.addEventListener('pointermove', (e) => {
     }
     state.iconTask = null; state.cornerMove = null;
     state.winX = clampWinX(dragState.startWinX + dx);
-    state.winY = clampWinY(dragState.startWinY + dy);
+    state.winY = clampWinY(dragState.startWinY + dy, state.winX + WIN_W / 2);
     pushWindowPos(false);
   }
 });
@@ -1822,7 +1907,8 @@ function finishPointer(e) {
       showBubble(pick(THROW_MAD_LINES), 'angry', '💢', 4600);
       spawnParticles(['💢', '💥', '❗'], 5, true);
     } else if (hitWin && hitWin.y - sitEdgeHipsScreenY() < floorWinY() - 25) {
-      state.winY = clamp(hitWin.y - sitEdgeHipsScreenY(), state.screen.y - sitEdgeHipsScreenY() + 10, floorWinY()); pushWindowPos(true);
+      const hitMon = monitorAtX(cx);
+      state.winY = clamp(hitWin.y - sitEdgeHipsScreenY(), hitMon.y - sitEdgeHipsScreenY() + 10, hitMon.y + hitMon.h - WIN_H); pushWindowPos(true);
       state.anchorHwnd = hitWin.hwnd; state.anchorWinX = hitWin.x; state.anchorWinY = hitWin.y; state.anchorMissed = 0;
       state.posture = 'perch';
       startAnim('sit_edge', 0, PRIO.REST, true);
@@ -1937,9 +2023,10 @@ function pickAutonomousActivity(now) {
     return;
   }
   if (r < 0.72) {
-    // 45% of walks stroll all the way end-to-end across the taskbar without stopping in the center!
+    // 45% of walks stroll all the way end-to-end across the taskbar (and across monitors!) without stopping in the center!
     if (Math.random() < 0.45) {
-      const onLeft = (state.winX + WIN_W / 2) < (state.screen.x + state.screen.w / 2);
+      const vb = virtualXBounds();
+      const onLeft = (state.winX + WIN_W / 2) < (vb.minX + vb.maxX) / 2;
       state.targetX = pickEdgeX(onLeft ? 'right' : 'left');
     } else {
       state.targetX = pickEdgeX();
@@ -2105,11 +2192,14 @@ function animate(nowMs) {
   state.beatPhase = (state.beatPhase + dt * (liveBpm / 60) * Math.PI * 2) % (Math.PI * 2048);
   if (nowMs - state.lastBodyReportAt > 1500) {
     state.lastBodyReportAt = nowMs;
-    const cxNorm = (state.winX + WIN_W / 2 - state.screen.x) / Math.max(1, state.screen.w);
+    const curMon = monitorAtX(state.winX + WIN_W / 2);
+    const mons = getMonitors();
+    const cxNorm = (state.winX + WIN_W / 2 - curMon.x) / Math.max(1, curMon.w);
     const screenSide = cxNorm < 0.30 ? 'left edge' : cxNorm > 0.70 ? 'right edge' : 'middle';
+    const monitorIndex = monitorIndexAtX(state.winX + WIN_W / 2) + 1;
     void fetch(`${API_BASE}/api/companion/debug`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ posture: state.posture, anim: state.anim, mood: state.mood, scale: Number(state.scale.toFixed(2)), screenSide, winX: Math.round(state.winX), winY: Math.round(state.winY) })
+      body: JSON.stringify({ posture: state.posture, anim: state.anim, mood: state.mood, scale: Number(state.scale.toFixed(2)), screenSide, monitorIndex, monitorCount: mons.length, winX: Math.round(state.winX), winY: Math.round(state.winY) })
     }).catch(() => {});
   }
 
@@ -2147,7 +2237,7 @@ function animate(nowMs) {
         kind: 'minimize_tab',
         phase: 'travel',
         targetX: clampWinX(minBtnX - WIN_W / 2),
-        targetY: clampWinY(targetWin.y - bodyTopOffset),
+        targetY: clampWinY(targetWin.y - bodyTopOffset, minBtnX),
         hwnd: targetWin.hwnd,
         timer: 0,
         committed: false
@@ -2219,7 +2309,9 @@ function animate(nowMs) {
       showBubble(cm.topCorner ? 'Comfy up in the corner~' : 'Right in the corner!', 'cozy', '✨', 2200);
     } else {
       state.winX = clampWinX(state.winX + (dx / dist) * speed * dt);
-      state.winY = clampWinY(state.winY + (dy / dist) * speed * dt);
+      state.winY = cm.topCorner
+        ? clampWinY(state.winY + (dy / dist) * speed * dt, state.winX + WIN_W / 2)
+        : damp(state.winY, floorWinYAt(state.winX + WIN_W / 2), 14, dt);
       state.facingYaw = Math.abs(dx) > 6 ? Math.sign(dx) * (cm.topCorner ? 0.55 : Math.PI * 0.44) : 0;
       pushWindowPos(false);
     }
@@ -2348,8 +2440,9 @@ function animate(nowMs) {
   // --- Spatial State 2: Articulated Ragdoll Fall & Throw (body-crash, wall/floor bounce, slide, angry get-up!) ---
   else if (state.anim === 'fall') {
     const pad = sidePadPx();
-    const minX = state.screen.x - pad + 4;
-    const maxX = state.screen.x + state.screen.w - WIN_W + pad - 4;
+    const vb = virtualXBounds();
+    const minX = vb.minX - pad + 4;
+    const maxX = vb.maxX - WIN_W + pad - 4;
     const topY = topCornerWinY();
 
     if (state.fallMode === 'setup_drop') {
@@ -2497,6 +2590,7 @@ function animate(nowMs) {
         pushWindowPos(true);
       } else {
         state.winX = clampWinX(state.winX + Math.sign(dx) * step);
+        state.winY = damp(state.winY, floorWinYAt(state.winX + WIN_W / 2), 14, dt);
         state.facingYaw = Math.sign(dx) * Math.PI * 0.44;
         pushWindowPos(false);
       }
@@ -2539,6 +2633,7 @@ function animate(nowMs) {
       }
     } else {
       state.winX = clampWinX(state.winX + Math.sign(dx) * step);
+      state.winY = damp(state.winY, floorWinYAt(state.winX + WIN_W / 2), 14, dt);
       state.facingYaw = Math.sign(dx) * Math.PI * 0.44;
       pushWindowPos(false);
     }
@@ -3561,6 +3656,7 @@ window.__kira = {
   bow: () => startAnim('bow', 1900, PRIO.USER, true),
   stretch: () => startAnim('stretch', 2400, PRIO.USER, true),
   moveTo: (where) => moveToWhere(where),
+  getMonitors: () => getMonitors(),
   wave: () => startAnim('wave', 4500, PRIO.USER, false),
   climbRandomTab,
   climbDown: () => startClimbDown(null, false),
@@ -3638,6 +3734,9 @@ window.__kira = {
     facingYaw: Number(state.facingYaw.toFixed(2)),
     winX: Math.round(state.winX),
     winY: Math.round(state.winY),
+    monitorIndex: monitorIndexAtX(state.winX + WIN_W / 2) + 1,
+    monitorCount: getMonitors().length,
+    monitors: getMonitors(),
     paused: state.paused,
     onDesktop: state.onDesktop,
     hopPhase: state.hopDown?.phase || null,

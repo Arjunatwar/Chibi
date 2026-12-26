@@ -36,12 +36,22 @@ struct WinBounds {
 }
 
 #[derive(Debug, Clone, Serialize)]
+struct MonitorRect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    primary: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 struct ScreenInfo {
     x: f64,
     y: f64,
     w: f64,
     h: f64,
     scale: f64,
+    monitors: Vec<MonitorRect>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -366,7 +376,7 @@ mod win32 {
         fg: isize,
         self_pid: u32,
         scale: f64,
-        occluded_by_max: bool,
+        occluded_monitors: Vec<isize>,
     }
 
     extern "system" fn enum_cb(hwnd: isize, lparam: isize) -> i32 {
@@ -415,7 +425,8 @@ mod win32 {
             let minimized = IsIconic(hwnd) != 0;
             let maximized = IsZoomed(hwnd) != 0;
             let r = get_visual_rect(hwnd);
-            if !minimized && ctx.occluded_by_max {
+            let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if !minimized && mon != 0 && ctx.occluded_monitors.contains(&mon) {
                 return 1;
             }
             let w = (r.right - r.left).max(0) as f64 / ctx.scale;
@@ -423,8 +434,8 @@ mod win32 {
             if !minimized && (w < 160.0 || h < 100.0) {
                 return 1;
             }
-            if !minimized && maximized {
-                ctx.occluded_by_max = true;
+            if !minimized && maximized && mon != 0 && !ctx.occluded_monitors.contains(&mon) {
+                ctx.occluded_monitors.push(mon);
             }
             ctx.list.push(WinBounds {
                 hwnd: hwnd as i64,
@@ -465,7 +476,7 @@ mod win32 {
                 fg: GetForegroundWindow(),
                 self_pid: std::process::id(),
                 scale: if scale > 0.1 { scale } else { 1.0 },
-                occluded_by_max: false,
+                occluded_monitors: Vec::new(),
             };
             EnumWindows(enum_cb, &mut ctx as *mut EnumCtx as isize);
             ctx.list
@@ -728,14 +739,62 @@ fn show_companion_window(app: &tauri::AppHandle, drop_in: bool) {
 fn screen_info_for_app(app: &tauri::AppHandle) -> ScreenInfo {
     if let Some(w) = app.get_webview_window("companion") {
         let scale = w.scale_factor().unwrap_or(1.0);
-        if let Ok(Some(mon)) = w.primary_monitor() {
+        let safe_scale = if scale > 0.1 { scale } else { 1.0 };
+        let primary_wa = w.primary_monitor().ok().flatten().map(|mon| {
             let wa = mon.work_area();
+            (wa.position.x, wa.position.y, wa.size.width, wa.size.height)
+        });
+        let mut monitors: Vec<MonitorRect> = Vec::new();
+        if let Ok(avail) = w.available_monitors() {
+            for mon in avail {
+                let wa = mon.work_area();
+                let is_primary = primary_wa
+                    .map(|(px, py, _, _)| px == wa.position.x && py == wa.position.y)
+                    .unwrap_or(false);
+                monitors.push(MonitorRect {
+                    x: wa.position.x as f64 / safe_scale,
+                    y: wa.position.y as f64 / safe_scale,
+                    w: wa.size.width as f64 / safe_scale,
+                    h: wa.size.height as f64 / safe_scale,
+                    primary: is_primary,
+                });
+            }
+        }
+        monitors.sort_by(|a, b| {
+            a.x.partial_cmp(&b.x)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.y.partial_cmp(&b.y).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        if let Some((px, py, pw, ph)) = primary_wa {
+            let prim = MonitorRect {
+                x: px as f64 / safe_scale,
+                y: py as f64 / safe_scale,
+                w: pw as f64 / safe_scale,
+                h: ph as f64 / safe_scale,
+                primary: true,
+            };
+            if monitors.is_empty() {
+                monitors.push(prim.clone());
+            } else if !monitors.iter().any(|m| m.primary) {
+                monitors[0].primary = true;
+            }
             return ScreenInfo {
-                x: wa.position.x as f64 / scale,
-                y: wa.position.y as f64 / scale,
-                w: wa.size.width as f64 / scale,
-                h: wa.size.height as f64 / scale,
-                scale,
+                x: prim.x,
+                y: prim.y,
+                w: prim.w,
+                h: prim.h,
+                scale: safe_scale,
+                monitors,
+            };
+        }
+        if let Some(first) = monitors.first().cloned() {
+            return ScreenInfo {
+                x: first.x,
+                y: first.y,
+                w: first.w,
+                h: first.h,
+                scale: safe_scale,
+                monitors,
             };
         }
     }
@@ -745,6 +804,13 @@ fn screen_info_for_app(app: &tauri::AppHandle) -> ScreenInfo {
         w: 1536.0,
         h: 816.0,
         scale: 1.0,
+        monitors: vec![MonitorRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1536.0,
+            h: 816.0,
+            primary: true,
+        }],
     }
 }
 

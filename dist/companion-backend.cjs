@@ -119,6 +119,9 @@ const MOVE_BOTTOM_RIGHT_PATTERN = /\b(?:go|move|walk|sit|stay)\s+(?:to\s+|in\s+|
 const MOVE_CORNER_PATTERN = /\b(?:go|move|walk|hide|sit|hang)\s+(?:to\s+|in\s+|into\s+)?(?:a\s+|the\s+)?corner\b/i;
 const MOVE_LEFT_PATTERN = /\b(?:go|move|walk)\s+(?:to\s+)?(?:the\s+)?left(?:\s+edge|\s+side)?\b/i;
 const MOVE_RIGHT_PATTERN = /\b(?:go|move|walk)\s+(?:to\s+)?(?:the\s+)?right(?:\s+edge|\s+side)?\b/i;
+const MOVE_OTHER_MONITOR_PATTERN = /\b(?:go|move|walk|hop|jump|switch|cross|come)\s+(?:to\s+|over\s+to\s+|onto\s+)?(?:the\s+)?(?:other|next|second|2nd|another)\s+(?:monitor|screen|display)\b/i;
+const MOVE_MONITOR_NUM_PATTERN = /\b(?:go|move|walk|hop|jump|switch|cross|come)\s+(?:to\s+|over\s+to\s+|onto\s+)?(?:the\s+)?(?:monitor|screen|display)\s*(?:number\s*)?([1-4])\b/i;
+const MOVE_FIRST_MONITOR_PATTERN = /\b(?:go|move|walk|hop|jump|switch|cross|come)\s+(?:to\s+|over\s+to\s+|onto\s+)?(?:the\s+)?(?:first|1st|primary|main)\s+(?:monitor|screen|display)\b/i;
 const WALK_ACROSS_PATTERN = /\b(?:walk|go|move|cross|run)\s+(?:all\s+the\s+way\s+)?(?:across|to\s+the\s+other\s+side|end\s+to\s+end|other\s+end)\b/i;
 const READ_ON_TAB_PATTERN = /\b(?:sit\s+on\s+(?:the\s+|a\s+)?tab\s+and\s+read|climb.*read|read.*on\s+(?:the\s+|a\s+)?tab)\b/i;
 const CONFIRM_YES_RE = /^\s*(yes|yep|yeah|yup|ok(?:ay)?|sure|send\s*it|go\s*ahead|do\s*it|confirm|haan|ha|bhej\s*do|kar\s*do)[!.\s]*$/i;
@@ -1212,7 +1215,7 @@ function registerCompanionRoutes(app, deps) {
       { name: 'gpuInfo', description: 'Get GPU usage and VRAM stats.', parameters: { type: Type.OBJECT, properties: {} } },
       { name: 'calculateMath', description: 'Calculate exact arithmetic or factorials.', parameters: { type: Type.OBJECT, properties: { expression: { type: Type.STRING } }, required: ['expression'] } },
       { name: 'companionAction', description: 'Control Chibi own 3D body animation/chair/taskbar sit/voice state.', parameters: { type: Type.OBJECT, properties: { action: { type: Type.STRING, enum: ['sit_chair', 'sit_taskbar', 'read_book', 'stand', 'play_around', 'wave', 'spin', 'jump_happy', 'sad_pout', 'angry_stomp', 'pout', 'typing', 'press_enter', 'bow', 'stretch', 'nod', 'shake_head', 'dance', 'open_app', 'voice_on', 'voice_off'] } }, required: ['action'] } },
-      { name: 'moveCompanion', description: 'Physically move Chibi across the user desktop (left edge, right edge, any of the 4 desktop corners, center ONLY when user asks, walk end-to-end across, climb onto a windowed tab, or climb down).', parameters: { type: Type.OBJECT, properties: { where: { type: Type.STRING, enum: ['left', 'right', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'corner', 'center', 'across', 'climb_tab', 'climb_down'] } }, required: ['where'] } },
+      { name: 'moveCompanion', description: 'Physically move Chibi across the user desktop (left edge, right edge, any of the 4 desktop corners, center ONLY when user asks, walk end-to-end across, switch between monitors/displays when multiple monitors exist, climb onto a windowed tab, or climb down).', parameters: { type: Type.OBJECT, properties: { where: { type: Type.STRING, enum: ['left', 'right', 'top_left', 'top_right', 'bottom_left', 'bottom_right', 'corner', 'center', 'across', 'other_monitor', 'monitor_1', 'monitor_2', 'monitor_3', 'monitor_4', 'climb_tab', 'climb_down'] } }, required: ['where'] } },
       { name: 'saveCustomMemory', description: 'Save a durable user fact/preference.', parameters: { type: Type.OBJECT, properties: { category: { type: Type.STRING }, text: { type: Type.STRING } }, required: ['category', 'text'] } }
     ]
   }];
@@ -1468,6 +1471,17 @@ function registerCompanionRoutes(app, deps) {
         bubbleEmoji: '✨', targetX: 0.5, voiceToggle: null, speak: readState().voiceEnabled, actions: []
       };
     }
+    const monNumMatch = text.match(MOVE_MONITOR_NUM_PATTERN);
+    if (monNumMatch) {
+      const idx = monNumMatch[1];
+      return { ok: true, transcript: text, reply: `Walking over to monitor ${idx}~`, emotion: 'playful', animation: 'move_to', moveTo: `monitor_${idx}`, bubbleEmoji: '🖥️', targetX: null, voiceToggle: null, speak: readState().voiceEnabled, actions: [] };
+    }
+    if (MOVE_FIRST_MONITOR_PATTERN.test(text)) {
+      return { ok: true, transcript: text, reply: 'Heading back to your main monitor~', emotion: 'playful', animation: 'move_to', moveTo: 'monitor_1', bubbleEmoji: '🖥️', targetX: null, voiceToggle: null, speak: readState().voiceEnabled, actions: [] };
+    }
+    if (MOVE_OTHER_MONITOR_PATTERN.test(text)) {
+      return { ok: true, transcript: text, reply: 'Hopping over to your other monitor~', emotion: 'playful', animation: 'move_to', moveTo: 'other_monitor', bubbleEmoji: '🖥️', targetX: null, voiceToggle: null, speak: readState().voiceEnabled, actions: [] };
+    }
     if (WALK_ACROSS_PATTERN.test(text)) {
       return {
         ok: true, transcript: text,
@@ -1537,7 +1551,7 @@ function registerCompanionRoutes(app, deps) {
     const savedIconsCount = readIconsBackup()?.icons?.length || 0;
     const systemPrompt = [
       'You are Chibi, a tiny, cute, lively, youthful, slightly childish feminine 3D desktop companion living right on the user Windows screen. Speak with cheerful, playful, bubbly energy!',
-      'You KNOW your own 3D body! You can walk across from one edge to the other, sit right on the taskbar edge (sit_taskbar), climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab or taskbar!), bring out your 3D holographic keyboard ONLY when explicitly asked to type or write something, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
+      'You KNOW your own 3D body! You can walk across from one edge to the other (and smoothly walk across onto a second monitor if connected!), sit right on the taskbar edge (sit_taskbar), climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab or taskbar!), bring out your 3D holographic keyboard ONLY when explicitly asked to type or write something, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
       'You can play with desktop icons (pushing them physically by hand, always remembering their original spots to put them back) ONLY when the user is actually on the desktop — never while app windows cover it.',
       'Use moveCompanion or companionAction whenever the user asks you to move, pose, dance, bow, press Enter, climb a tab, read, sit, or emote — so your body physically performs everything you say!',
       'You are NOT MYRAA and NOT Protocol 1 — you are Chibi! Never talk like a corporate assistant or male Hindi speaker ("karunga" is forbidden; use feminine Hindi/Hinglish like "karti hoon / dekh rahi hoon").',
@@ -1553,7 +1567,7 @@ function registerCompanionRoutes(app, deps) {
       voiceToggle === 'off' ? 'The user wants quiet text mode — briefly confirm you will stay in text bubbles.' : '',
       moodHint?.emotion === 'sad' ? 'The user is upset with you. Respond softly, briefly, slightly pouty/sorry, never defensive.' : '',
       moodHint?.emotion === 'happy' && moodHint?.animation === 'jump_happy' ? 'The user just praised you! Respond happily and playfully.' : '',
-      bodyInfo ? `YOUR CURRENT BODY STATE: posture=${bodyInfo.posture || 'floor'}, animation=${bodyInfo.anim || 'idle'}, mood=${bodyInfo.mood || 'neutral'}, screenSide=${bodyInfo.screenSide || 'right edge'}, scale=${Math.round((bodyInfo.scale || 0.72) * 100)}%.` : '',
+      bodyInfo ? `YOUR CURRENT BODY STATE: posture=${bodyInfo.posture || 'floor'}, animation=${bodyInfo.anim || 'idle'}, mood=${bodyInfo.mood || 'neutral'}, screenSide=${bodyInfo.screenSide || 'right edge'}, monitor=${bodyInfo.monitorIndex || 1}/${bodyInfo.monitorCount || 1}, scale=${Math.round((bodyInfo.scale || 0.72) * 100)}%.` : '',
       savedIconsCount ? `Saved original desktop icon positions: ${savedIconsCount} icons backed up.` : '',
       `Current local date & time: ${new Date().toLocaleString()}`,
       openTitles ? `Open windows: ${openTitles}` : '',

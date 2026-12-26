@@ -1,6 +1,6 @@
 ; Chibi Desktop Companion - Production Installer Script (Inno Setup 6)
 #define MyAppName "Chibi"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Chibi Desktop Companion"
 #define MyAppExeName "Chibi.exe"
 #define StageDir "C:\Users\Anshu ojha\.gemini\antigravity\brain\d8342d84-a224-4639-95a5-bd27fde79059\scratch\chibi_stage"
