@@ -2542,7 +2542,7 @@ function animate(nowMs) {
       state.facingYaw = Math.sign(dx) * Math.PI * 0.44;
       pushWindowPos(false);
     }
-  } else if (state.posture !== 'chair') {
+  } else if (state.posture !== 'chair' && state.anim !== 'climb_up') {
     state.facingYaw = 0;
   }
 
@@ -2698,6 +2698,7 @@ function animate(nowMs) {
       const rReach = Math.max(0, -s);
       rootX = c * 0.028;
       rootY = Math.pow(Math.abs(s), 1.4) * 0.042;
+      rootYaw = MODEL_YAW_OFFSET + Math.PI * 0.94;
       rootTiltZ = -s * 0.085;
       hipsZ = s * 0.14; hipsY = s * 0.18; hipsX = 0.06;
       spineX = 0.14; spineZ = -sLag * 0.12; spineY = -sLag * 0.18;
