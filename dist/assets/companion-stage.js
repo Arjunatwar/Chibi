@@ -1637,7 +1637,7 @@ async function startWakeWordListener() {
       try {
         const resp = await fetch(`${API_BASE}/api/companion/hear`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive }),
+          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive, speakerActive: Boolean(state.mediaAudio?.active) }),
           signal: ctrl.signal
         });
         const data = await resp.json();
@@ -1659,15 +1659,18 @@ async function startWakeWordListener() {
       if (!speaking) {
         if (rms < 0.024) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
         preRoll.push(copy); if (preRoll.length > 8) preRoll.shift();
-        const startThresh = Math.max(0.022, noiseFloor * 3.8);
+        const speakerLoud = Boolean(state.mediaAudio?.active) && performance.now() >= state.followUpUntil;
+        const startThresh = speakerLoud
+          ? Math.max(0.055, noiseFloor * 6.5)
+          : Math.max(0.026, noiseFloor * 4.2);
         if (rms > startThresh) { speaking = true; speechStart = now; silenceStart = 0; chunks = [...preRoll]; preRoll = []; }
       } else {
         chunks.push(copy);
-        const overMax = now - speechStart > 4200;
-        const stopThresh = Math.max(0.012, noiseFloor * 2.2);
+        const overMax = now - speechStart > 3600;
+        const stopThresh = Math.max(0.014, noiseFloor * 2.5);
         if (rms < stopThresh) {
           if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 560 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
+          if (now - silenceStart > 540 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
         } else {
           silenceStart = 0;
           if (overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
@@ -2726,14 +2729,15 @@ function animate(nowMs) {
     }
   }
 
-  // --- Props spring animation ---
+  // --- Props spring animation (ALWAYS sync props every frame so chair/book/kb can NEVER desync!) ---
+  syncPropsWanted();
   const updateProp = (mesh, cur, wanted, rate = 11) => {
     const next = damp(cur, wanted ? 1 : 0, rate, dt);
     if (next < 0.01 && !wanted) { mesh.visible = false; mesh.scale.setScalar(0.001); }
     else { mesh.visible = true; mesh.scale.setScalar(Math.max(0.001, next * (wanted ? 1 + Math.sin(clamp(next, 0, 1) * Math.PI) * 0.05 : 1))); }
     return next;
   };
-  state.chairScale = updateProp(chair3D, state.chairScale, state.chairWanted, 10);
+  state.chairScale = updateProp(chair3D, state.chairScale, state.chairWanted, state.chairWanted ? 11 : 24);
   if (chair3D.userData.ledMat) {
     chair3D.userData.ledMat.color.setHex(state.movieMode ? 0xff9f5a : 0x4ad6ff);
     chair3D.userData.ledMat.emissive.setHex(state.movieMode ? 0xff6e7f : 0x35bfff);
@@ -2840,11 +2844,15 @@ function animate(nowMs) {
 
   let allowCursorTrack = false;
 
-  // Hard invariant: standing/moving/dancing/spinning anims MUST exit chair/taskbar_sit so legs NEVER stand inside the 3D chair!
+  // Hard invariant: posture and anim MUST match every single frame — impossible to stand inside the 3D chair!
   if ((state.posture === 'chair' || state.posture === 'taskbar_sit') &&
       ['walk', 'climb_up', 'climb_down', 'fall', 'drag', 'dance', 'dance_music', 'spin', 'play_around'].includes(state.anim)) {
     state.posture = 'floor';
   }
+  if (state.anim === 'sit_chair' && state.posture !== 'chair') state.anim = restingAnimForPosture();
+  if (state.anim === 'sit_taskbar' && state.posture !== 'taskbar_sit') state.anim = restingAnimForPosture();
+  if (state.anim === 'sit_edge' && state.posture !== 'perch') state.anim = restingAnimForPosture();
+  syncPropsWanted();
   switch (state.anim) {
     case 'walk': {
       const spd = (state.mood === 'bored' || state.mood === 'sleepy') ? 6.5 : 9.4;

@@ -2186,18 +2186,17 @@ try {
   const _sttModelCooldown = new Map();
   let _lastGoodSttModel = null;
 
-  function runOfflineWakeCheck(audioBase64) {
+  function runOfflineWakeCheck(audioBase64, speakerActive = false) {
     return new Promise((resolve) => {
-      if (!audioBase64 || audioBase64.length > 140000) return resolve(false);
+      if (!audioBase64 || audioBase64.length > 105000) return resolve(false);
       const tmpWav = path.join(require('node:os').tmpdir(), `chibi_wake_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.wav`);
       try {
         fs.writeFileSync(tmpWav, Buffer.from(audioBase64, 'base64'));
       } catch {
         return resolve(false);
       }
-      // 2-pass rejection gate:
-      // Pass 1 (DictationGrammar) rejects normal YouTube/room English speech (ZERO false wakes!).
-      // Pass 2 (chibi_wake) checks strictly for "Chibi" / "Hey Chibi" with high confidence >= 0.78!
+      // Strict 2-pass rejection gate (tighter when speaker audio is active so YouTube NEVER false-wakes her!):
+      const minConf = speakerActive ? 0.86 : 0.80;
       const psScript = [
         'Add-Type -AssemblyName System.Speech',
         '$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()',
@@ -2213,7 +2212,7 @@ try {
         '  $t = $rd.Text.Trim()',
         '  if ($t -match "(?i)\\b(chibi|chiby|chibby|chibbi|cheebi|shibi)\\b") { Write-Output ("MATCH_DICT:" + $t); exit 0 }',
         '  $wc = ($t -split "\\s+").Count',
-        '  if (($wc -ge 3 -and $rd.Confidence -ge 0.45) -or $rd.Confidence -ge 0.72) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }',
+        `  if (($wc -ge 2 -and $rd.Confidence -ge ${speakerActive ? '0.28' : '0.45'}) -or $rd.Confidence -ge 0.68) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }`,
         '}',
         '$eng2 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
         '$choices = New-Object System.Speech.Recognition.Choices @("Chibi","Hey Chibi","Hi Chibi","OK Chibi","Chibi Chibi")',
@@ -2223,7 +2222,7 @@ try {
         '$eng2.SetInputToWaveFile($wf)',
         '$r = $eng2.Recognize()',
         '$eng2.Dispose()',
-        'if ($r -and $r.Confidence -ge 0.78) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }'
+        `if ($r -and $r.Confidence -ge ${minConf}) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }`
       ].join('; ');
       execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true, timeout: 5000 }, (_err, stdout) => {
         try { fs.unlinkSync(tmpWav); } catch {}
@@ -2236,6 +2235,7 @@ try {
   app.post('/api/companion/hear', async (req, res) => {
     const audioBase64 = String(req.body?.audio || '').trim();
     const mimeType = String(req.body?.mimeType || 'audio/wav');
+    const speakerActive = Boolean(req.body?.speakerActive) || Boolean(liveAudio.active && Date.now() - liveAudio.updatedAt < 2000);
     const followUpActive = Boolean(req.body?.followUpActive)
       || Boolean(pendingMessage && Date.now() <= pendingMessage.expiresAt)
       || Boolean(pendingLocation && Date.now() <= pendingLocation.expiresAt)
@@ -2246,17 +2246,17 @@ try {
     // FREE offline gate FIRST when not in a follow-up window:
     // Rejects YouTube/room chatter with ZERO Gemini API quota burned and ZERO false "you said something?" popups!
     if (!followUpActive) {
-      const wokeOffline = await runOfflineWakeCheck(audioBase64);
+      const wokeOffline = await runOfflineWakeCheck(audioBase64, speakerActive);
       if (!wokeOffline) {
         return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: '' });
       }
-      if (audioBase64.length < 110000) {
+      if (audioBase64.length < 105000) {
         pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
         return res.json({
           ok: true, wakeOnly: true, transcript: 'Chibi',
           reply: pickFresh('wake', WAKE_ONLY_LINES),
           emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
-          followUpSeconds: 10, speak: readState().voiceEnabled, actions: []
+          followUpSeconds: 5, speak: readState().voiceEnabled, actions: []
         });
       }
     }
@@ -2306,7 +2306,8 @@ try {
           clearTimeout(timeoutId);
           lastErr = e;
           const msg = String(e?.message || e);
-          if (/503|UNAVAILABLE|429|quota|RESOURCE_EXHAUSTED|timeout/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 90_000);
+          if (/429|quota|RESOURCE_EXHAUSTED/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 1_800_000);
+          else if (/503|UNAVAILABLE|timeout/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 90_000);
           else if (/404|NOT_FOUND|deprecated/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 600_000);
         }
       }
