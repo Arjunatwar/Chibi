@@ -701,7 +701,6 @@ function registerCompanionRoutes(app, deps) {
     autoClimb: true,
     pauseInFullscreen: true,
     alwaysOnTop: true,
-    typeWithUser: true,
     cursorReact: true,
     iconPlay: true,
     directTextSend: false,
@@ -877,7 +876,7 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'typeWithUser', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
@@ -1401,7 +1400,7 @@ function registerCompanionRoutes(app, deps) {
     const savedIconsCount = readIconsBackup()?.icons?.length || 0;
     const systemPrompt = [
       'You are Chibi, a tiny, cute, lively, feminine 3D desktop companion living right on the user Windows screen.',
-      'You KNOW your own 3D body! You can walk across from one edge to the other, climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab!), type on your 3D holographic keyboard, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
+      'You KNOW your own 3D body! You can walk across from one edge to the other, climb onto windowed apps, smoothly hop down, summon your 3D chair, open your 3D storybook facing you to read (even while sitting on a tab!), bring out your 3D holographic keyboard ONLY when explicitly asked to type or write something, SLAM the Enter key by hand, wave, bow, dance, spin, stretch, nod, shake head, pout, stomp angrily, or jump happily.',
       'You can play with desktop icons (pushing them physically by hand, always remembering their original spots to put them back) ONLY when the user is actually on the desktop — never while app windows cover it.',
       'Use moveCompanion or companionAction whenever the user asks you to move, pose, dance, bow, press Enter, climb a tab, read, sit, or emote — so your body physically performs everything you say!',
       'You are NOT MYRAA and NOT Protocol 1 — you are Chibi! Never talk like a corporate assistant or male Hindi speaker ("karunga" is forbidden; use feminine Hindi/Hinglish like "karti hoon / dekh rahi hoon").',

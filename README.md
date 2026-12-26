@@ -31,8 +31,9 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 - **Summonable 3D props:** Her 3D chair (with popcorn for windowed movies/players), hardcover storybook (facing her, pages flipping strictly on the open side), mini holographic keyboard (with glowing Enter key slam animation), and app-launch portal stay hidden until needed.
 - **Real-time music & video reactions:** Uses Windows Global System Media Transport Controls (GSMTC) together with a zero-dependency 11 KB C# WASAPI Loopback 1024-point FFT analyzer (`tools/chibi-audio/ChibiAudio.cs`) to detect live playback status, track title/artist, video vs. music classification, BPM, bass/mid/treble energy, and beat hits directly from speaker output (no microphone required, zero audio recorded or uploaded).
   - **Videos:** Automatically summons her 3D chair + popcorn in windowed mode and reacts with subtle nods and excited forward leans on dramatic audio spikes.
-  - **Music (never the same dance twice):** Matches 8 distinct choreography styles (`pop_groove`, `bounce_hiphop`, `edm_hype`, `lofi_sway`, `rock_headbang`, `disco_twirl`, `desi_bhangra`, `kpop_sharp`) to track genre/title cues and live audio fingerprints, rotating across 4 sub-phrases every 8 beats.
+  - **Music (human-like, never the same dance twice):** Matches 8 distinct choreography styles (`pop_groove`, `bounce_hiphop`, `edm_hype`, `lofi_sway`, `rock_headbang`, `disco_twirl`, `desi_bhangra`, `kpop_sharp`) to track genre/title cues and live audio fingerprints. Uses hierarchical phase delays (hips -> spine -> chest -> head, shoulders -> elbows -> wrists), weighted downbeat pocket drops, grounded `rootX` weight transfers over the planted foot, asymmetric arm arcs, organic bar drift, and smooth cross-fading across 4 sub-phrases every 8 beats.
 - **Full 3-axis 20-bone flexibility:** All 17 core skeletal joints (`Hips`, `Spine`, `Chest`, `Neck`, `Head`, shoulders, forearms, hands, thighs, shins, feet) move across all 3 axes (`rx`, `ry`, `rz`) with counter-twist isolation between hips and chest, plus spring-damper physics on both pigtails.
+- **Ragdoll throw physics & angry recovery:** Dragging and flinging Chibi triggers real mid-air tumble, left/right/top wall bounces, floor bounce, taskbar slide friction, flat body-crash landing (`front`/`back`/`side_l`/`side_r`) with center-pivot framing, sprawled rest, get-up recovery, and an angry stomp reaction.
 - **Fullscreen & game auto-pause:** Detects Direct3D fullscreen, presentation mode, and monitor-filling windows via `SHQueryUserNotificationState` + monitor bounds, hiding Chibi and suspending `requestAnimationFrame` and microphone capture until you exit.
 
 ### AI Brain, Voice & Privacy
@@ -40,21 +41,21 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 - **Bring your own Gemini key:** On first launch, Chibi waves from the left side of the setup window while asking for your Gemini API key (with a direct link to Google AI Studio) and whether you want her to start with Windows. After setup, she drops onto the taskbar.
 - **Screen vision on demand:** Asking visual questions (for example, where a Search button is or what error appeared) captures a live frame and sends it directly to Gemini using your key.
 - **Location consent:** Disabled by default. Asking for local weather prompts once for permission before checking approximate IP location (or you can name any city directly without enabling location).
-- **Privacy-safe "Type With Me":** Detects only whether typing activity occurred (never reads, buffers, or logs typed characters) so she can bring out her mini keyboard and type alongside you.
+- **On-demand typing & Enter press:** Chibi brings out her mini 3D keyboard **only** when you explicitly ask her to type, write something, or press Enter. Background keyboard activity is never tracked, logged, or reacted to.
 - **Event-based cursor reactions:** Reacts to head-pats, rapid clicking, dragging near her, fast swooshes, and mouse shakes rather than staring constantly at your cursor.
 - **Clean consumer tray & Settings:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. Right-click Chibi or her tray icon for Chat, Resize, Voice toggle, Settings, or Quit.
 
 ---
 
-## Recent Visual & Animation Fixes (v10 to v12)
+## Recent Visual & Animation Fixes (v10 to v15)
 
 Preview of the repaired 20-bone Chibi mesh (`docs/model-check-v10.png`):
 
 ![Chibi v10 mesh verification: front, speaking mouth close-up, chair sit, and side walk](docs/model-check-v10.png)
 
-Preview of 4 distinct audio-reactive dance styles (`docs/dances-v12.png`):
+Preview of all 8 human-like audio-reactive dance styles (`docs/dances-human-v15.png`):
 
-![Chibi dance styles: bounce_hiphop, rock_headbang, disco_twirl, desi_bhangra](docs/dances-v12.png)
+![Chibi human-like dance styles: hip-hop, pop groove, disco, bhangra, rock, k-pop, lo-fi, edm](docs/dances-human-v15.png)
 
 Preview of ragdoll throw physics, flat body-crash landing, and angry recovery (`docs/ragdoll-v14.png`):
 
@@ -133,7 +134,8 @@ chibi/
 
 ## Privacy & Safety Notes
 - **Local-first:** All configuration, icon position backups, and API keys live on your PC only.
-- **No keylogging:** The Win32 typing check sets a timestamp pulse only and discards key values immediately.
+- **No background typing tracking:** Chibi brings out her keyboard strictly when you explicitly ask her to write, type, or press Enter.
+- **No audio recording:** Real-time WASAPI loopback FFT analysis runs locally in memory for beat/BPM detection only; zero audio is ever recorded, saved, or uploaded.
 - **Explicit consent:** Screen capture runs only when asked visually, location lookup runs only after opting in, and WhatsApp sending asks for confirmation unless Direct Send is enabled in Settings.
 - **Binary helpers excluded:** Large helper executables (`bin/`, compiled `.exe`/`.bin` installers) are excluded from git history and will be packaged cleanly when public releases begin.
 

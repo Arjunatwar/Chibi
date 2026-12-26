@@ -177,13 +177,6 @@
             </div>
             <div class="row">
               <div>
-                <div class="row-label">Type With Me</div>
-                <div class="row-desc">Brings out her keyboard when you type (keys are never recorded).</div>
-              </div>
-              <label class="switch"><input id="typeWithUser" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
                 <div class="row-label">React to Mouse</div>
                 <div class="row-desc">Reacts to head rubs, mouse shakes, and quick clicks.</div>
               </div>
@@ -297,7 +290,7 @@
         return res.json();
       }
 
-      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'typeWithUser', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'directTextSend', 'locationEnabled'];
+      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'directTextSend', 'locationEnabled'];
 
       async function loadConfig() {
         try {

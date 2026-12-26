@@ -5,7 +5,7 @@ import * as THREE from './three.module.min.js';
 // - Smooth climb_down (prep peek -> parabolic hop -> soft landing crouch), zero teleporting!
 // - Edge-only autonomous roaming (NEVER wanders to the center of your screen on her own!)
 // - Always-on-top & Game/Fullscreen Auto-Pause (0% GPU/CPU/mic in fullscreen games/videos!)
-// - Privacy-safe "Type With Me" (pulls out 3D keyboard when you type!)
+// - On-demand 3D keyboard (ONLY comes out when you explicitly ask Chibi to type/write/press Enter!)
 // - Live global cursor tracking & reactions (headpat rubs, swooshes, curious peeks!)
 // - Proper perched actions (legs stay bent cleanly over window titlebar when reading/typing!)
 // - Alexa-style "Chibi" wake-word listener (text-bubble replies until you ask her to speak!)
@@ -448,7 +448,7 @@ async function loadChibiModel() {
 // --- Strict Single-Owner Animation Priorities ---
 const PRIO = {
   REST: 0,      // idle, sit_chair, sit_edge
-  AUTO: 1,      // walk, read_book, wave, pout, spin, play_around, type_with_user
+  AUTO: 1,      // walk, read_book, wave, pout, spin, play_around, dance_music
   USER: 2,      // explicit tool/chat/reaction animations (typing, open_app, arrange, minimize, maximize, jump_happy, sad_pout)
   TRANS: 3,     // uninterruptible spatial transitions (climb_up, climb_down, fall, angry_fall)
   HARD: 4       // physical override (drag, paused)
@@ -490,16 +490,13 @@ const state = {
   autoClimb: true,
   pauseInFullscreen: true,
   alwaysOnTop: true,
-  typeWithUser: true,
   cursorReact: true,
   iconPlay: true,
   voiceEnabled: false,
   paused: false,
   onDesktop: false,
 
-  // Live telemetry (typing + event-based mouse reactions — NO nonstop cursor staring!)
-  typingActive: false,
-  lastTypingSeenAt: 0,
+  // Live telemetry (event-based mouse reactions — NO nonstop cursor staring, NO background typing watch!)
   cursorX: 0, cursorY: 0, prevCursorX: 0, prevCursorY: 0, prevCursorAt: 0,
   glanceUntil: 0, glanceYaw: 0, glancePitch: 0,
   headpatLastDir: 0, headpatSwipes: 0, headpatWindowAt: 0, headpatCooldownAt: 0,
@@ -547,7 +544,7 @@ const state = {
 function syncPropsWanted() {
   state.chairWanted = state.posture === 'chair' && state.anim !== 'fall' && state.anim !== 'drag' && state.anim !== 'climb_up' && state.anim !== 'climb_down';
   state.bookWanted = state.anim === 'read_book';
-  state.kbWanted = state.anim === 'typing' || state.anim === 'type_with_user' || state.anim === 'press_enter';
+  state.kbWanted = state.anim === 'typing' || state.anim === 'press_enter';
   state.portalWanted = state.anim === 'open_app';
 }
 state.chairScale = 0; state.bookScale = 0; state.kbScale = 0; state.portalScale = 0;
@@ -1113,7 +1110,6 @@ async function syncSettings() {
     if (typeof st.autoMovieChair === 'boolean') state.autoMovieChair = st.autoMovieChair;
     if (typeof st.autoMediaReact === 'boolean') state.autoMediaReact = st.autoMediaReact;
     if (typeof st.autoClimb === 'boolean') state.autoClimb = st.autoClimb;
-    if (typeof st.typeWithUser === 'boolean') state.typeWithUser = st.typeWithUser;
     if (typeof st.cursorReact === 'boolean') state.cursorReact = st.cursorReact;
     if (typeof st.iconPlay === 'boolean') state.iconPlay = st.iconPlay;
     if (typeof st.pauseInFullscreen === 'boolean' && st.pauseInFullscreen !== state.pauseInFullscreen) {
@@ -1144,27 +1140,9 @@ async function pollTelemetry() {
     if (state.paused) return;
     if (typeof t.on_desktop === 'boolean') state.onDesktop = t.on_desktop;
 
-    // 1. Type With Me!
     const now = performance.now();
-    if (state.typeWithUser && t.typing_active && !state.chatOpen && !state.isDragging) {
-      state.lastTypingSeenAt = now;
-      if (!state.typingActive) {
-        state.typingActive = true;
-        if (state.animPriority === PRIO.REST && !['climb_up', 'climb_down', 'fall', 'angry_fall', 'read_book', 'walk'].includes(state.anim)) {
-          startAnim('type_with_user', 2000, PRIO.AUTO, false);
-        }
-      } else if (state.anim === 'type_with_user') {
-        state.animUntil = now + 1800;
-      }
-    } else if (state.typingActive && now - state.lastTypingSeenAt > 1700) {
-      state.typingActive = false;
-      if (state.anim === 'type_with_user') {
-        state.animUntil = 0;
-        startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
-      }
-    }
 
-    // 2. Event-Based Mouse Reactions (NEVER stares constantly — glances & speaks when you DO something!)
+    // Event-Based Mouse Reactions (NEVER stares constantly — glances & speaks when you DO something!)
     if (state.cursorReact) {
       const cx = t.cursor_x, cy = t.cursor_y;
       const headX = t.win_x + WIN_W / 2;
@@ -2283,7 +2261,7 @@ function animate(nowMs) {
   let lpX = breath * 0.03, lpZ = -0.04 + Math.sin(tClock * 1.5) * 0.025;
   let rpX = breath * 0.03, rpZ = 0.04 - Math.sin(tClock * 1.5) * 0.025;
 
-  // Apply exact base leg/hip posture FIRST so secondary actions (read_book, typing, type_with_user, wave) stay locked cleanly!
+  // Apply exact base leg/hip posture FIRST so secondary actions (read_book, typing, wave) stay locked cleanly!
   const applyPostureBase = () => {
     if (state.posture === 'chair') {
       rootYaw = MODEL_YAW_OFFSET + 0.30; rootY = 0.148; rootZ = 0.088;
@@ -2300,16 +2278,24 @@ function animate(nowMs) {
 
   switch (state.anim) {
     case 'walk': {
-      const spd = (state.mood === 'bored' || state.mood === 'sleepy') ? 6.5 : 9.8;
+      const spd = (state.mood === 'bored' || state.mood === 'sleepy') ? 6.5 : 9.4;
       const s = Math.sin(tClock * spd);
-      rootY = Math.abs(s) * 0.032; spineX = 0.08; hipsY = s * 0.09;
-      headX = state.mood === 'bored' ? 0.14 : -0.04;
+      const sLag = Math.sin(tClock * spd - 0.42);
+      const c = Math.cos(tClock * spd);
+      rootY = Math.pow(Math.abs(s), 1.35) * 0.032;
+      rootX = c * 0.012;
+      hipsZ = s * 0.048; hipsY = s * 0.11; hipsX = 0.04;
+      spineX = 0.06; spineY = -sLag * 0.12; spineZ = -sLag * 0.035;
+      chestY = -sLag * 0.09; chestZ = -sLag * 0.02;
+      headX = state.mood === 'bored' ? 0.14 : -0.04 + Math.abs(sLag) * 0.03;
+      headZ = -sLag * 0.035;
       lulX = -s * 0.44; rulX = s * 0.44;
-      lllX = Math.max(0, s * 0.56); rllX = Math.max(0, -s * 0.56);
+      lulZ = -0.03 - Math.max(0, c) * 0.025; rulZ = 0.03 + Math.max(0, -c) * 0.025;
+      lllX = Math.max(0, s * 0.58); rllX = Math.max(0, -s * 0.58);
       lfX = -lulX * 0.35; rfX = -rulX * 0.35;
-      laX = s * 0.58; raX = -s * 0.58; laZ = -0.14; raZ = 0.14;
-      lfaX = -0.35 - Math.max(0, -s * 0.35); rfaX = -0.35 - Math.max(0, s * 0.35);
-      lpX = 0.18 + Math.abs(s) * 0.08; rpX = 0.18 + Math.abs(s) * 0.08;
+      laX = sLag * 0.54; raX = -sLag * 0.54; laZ = -0.16; raZ = 0.16;
+      lfaX = -0.34 - Math.max(0, -sLag * 0.36); rfaX = -0.34 - Math.max(0, sLag * 0.36);
+      lpX = 0.16 + Math.abs(sLag) * 0.08; rpX = 0.16 + Math.abs(sLag) * 0.08;
       break;
     }
     case 'climb_up': {
@@ -2454,233 +2440,348 @@ function animate(nowMs) {
       headY = Math.sin(tClock * 13) * 0.28;
       break;
     }
+    case 'dance':
     case 'dance_music': {
-      // 8 distinct human-like dance styles synced to real BPM + bass/mid/treble + 4 rotating phrases!
-      const aud = state.mediaAudio || {};
-      const bass = clamp(Number(aud.bass) || 0.35, 0.12, 1.0);
-      const mid = clamp(Number(aud.mid) || 0.30, 0.10, 1.0);
-      const treb = clamp(Number(aud.treble) || 0.25, 0.08, 1.0);
-      const pulse = state.beatPulse || 0;
-      const p = state.beatPhase;
-      const b1 = Math.sin(p);        // 1x beat
-      const b2 = Math.cos(p);        // quarter-phase lag
-      const bh = Math.sin(p * 0.5);  // half-time (side-to-side!)
-      const bch = Math.cos(p * 0.5);
-      const bdbl = Math.sin(p * 2);  // double-time accents
-      const phrase = Math.floor((p / (Math.PI * 2)) / 8) % 4; // switches variation every 8 beats!
-      const style = state.danceStyle || 'pop_groove';
+      // Human-like dance engine:
+      // - Hierarchical kinematic phase lag (hips -> spine -> chest -> neck/head, shoulders -> elbows -> wrists)
+      // - Weighted downbeat pocket drop (no stiff linear abs(sin) piston!)
+      // - Grounded rootX lateral weight transfer over the planted foot
+      // - Asymmetric L/R arm timing + organic bar drift (never looks mirrored/robotic!)
+      // - Smooth cross-fade blending across 8-beat phrases (zero snapping!)
+      const isMusic = state.anim === 'dance_music';
+      const aud = isMusic ? (state.mediaAudio || {}) : { bass: 0.55, mid: 0.48, treble: 0.42 };
+      const bass = clamp(Number(aud.bass) || 0.38, 0.14, 1.0);
+      const mid = clamp(Number(aud.mid) || 0.34, 0.12, 1.0);
+      const treb = clamp(Number(aud.treble) || 0.28, 0.10, 1.0);
+      const pulse = isMusic ? (state.beatPulse || 0) : 0;
+      const p = isMusic ? state.beatPhase : (tClock * 7.2);
+      const style = isMusic ? (state.danceStyle || 'pop_groove') : 'pop_groove';
 
-      if (style === 'bounce_hiphop') {
-        // Low knee dip, deep hip sway, swagger shoulder pop & forearm cross-grooves
-        const dip = Math.max(0, b1) * (0.045 + bass * 0.05) + pulse * 0.02;
-        rootY = -dip * 0.35 + Math.abs(bh) * 0.03;
-        hipsZ = bh * (0.11 + bass * 0.06); hipsY = b1 * 0.18; hipsX = 0.08 + dip;
-        spineX = 0.12 + dip * 0.8; spineY = -bh * 0.20; spineZ = -hipsZ * 0.55;
-        chestY = -hipsY * 0.85; chestZ = -spineZ * 0.6;
-        neckX = -0.06; headX = Math.max(0, b1) * 0.22 + pulse * 0.08; headY = bh * 0.14; headZ = -bh * 0.12;
-        lulX = -0.26 - dip * 1.8 - Math.max(0, bh) * 0.14; rulX = -0.26 - dip * 1.8 - Math.max(0, -bh) * 0.14;
-        lulZ = -0.10 - bh * 0.08; rulZ = 0.10 - bh * 0.08;
-        lllX = 0.42 + dip * 2.2; rllX = 0.42 + dip * 2.2;
-        lfX = -0.16; rfX = -0.16; lfZ = -lulZ * 0.8; rfZ = -rulZ * 0.8;
-        if (phrase % 2 === 0) {
-          laX = -0.82 + b1 * 0.32; raX = -0.82 - b1 * 0.32;
-          laZ = -0.34 - Math.abs(bh) * 0.22; raZ = 0.34 + Math.abs(bh) * 0.22;
-          lfaX = -0.95 + bch * 0.25; rfaX = -0.95 - bch * 0.25;
-          lfaZ = 0.55; rfaZ = -0.55; lfaY = b1 * 0.35; rfaY = -b1 * 0.35;
-        } else {
-          // Cross-body swagger swing
-          laX = -1.05 + bh * 0.45; raX = -0.55 - bh * 0.45;
-          laZ = -0.45 + b1 * 0.18; raZ = 0.62 - b1 * 0.18;
-          lfaX = -0.80; rfaX = -0.92; lfaZ = 0.35 + bh * 0.42; rfaZ = -0.45 + bh * 0.42;
-        }
-        lhX = b1 * 0.32; rhX = -b1 * 0.32; lhY = treb * 0.45 * b2; rhY = -treb * 0.45 * b2;
-        rootYaw = MODEL_YAW_OFFSET + bh * 0.26;
-      } else if (style === 'lofi_sway') {
-        // Dreamy soft wave sway, figure-8 wrists, gentle head tilt, relaxed knees
-        const s = bh;
-        rootY = Math.sin(p * 0.5) * 0.015 + Math.abs(Math.sin(p * 0.25)) * 0.01;
-        hipsZ = s * 0.10; hipsY = Math.sin(p * 0.25) * 0.12; hipsX = -0.02;
-        spineZ = -s * 0.09; spineY = Math.cos(p * 0.25) * 0.10; spineX = 0.03 + b2 * 0.02;
-        chestZ = -s * 0.06; chestY = -hipsY * 0.65;
-        neckZ = s * 0.06; headZ = s * 0.14; headY = Math.sin(p * 0.25) * 0.18; headX = 0.06 + b2 * 0.05;
-        lulX = -0.08 - Math.max(0, s) * 0.10; rulX = -0.08 - Math.max(0, -s) * 0.10;
-        lulZ = -0.05 - s * 0.06; rulZ = 0.05 - s * 0.06;
-        lllX = 0.14 + Math.max(0, s) * 0.12; rllX = 0.14 + Math.max(0, -s) * 0.12;
-        lfX = -0.05; rfX = -0.05; lfZ = -lulZ; rfZ = -rulZ;
-        if (phrase < 2) {
-          laZ = -0.45 - Math.sin(p * 0.5) * 0.35; raZ = 0.45 - Math.sin(p * 0.5) * 0.35;
-          laX = -0.25 + b2 * 0.18; raX = -0.25 - b2 * 0.18;
-          lfaX = -0.58 + b1 * 0.18; rfaX = -0.58 - b1 * 0.18;
-        } else {
-          laZ = -0.32; raZ = 0.85 + b2 * 0.28;
-          laX = -0.35 + b1 * 0.14; raX = -0.55 + b1 * 0.20;
-          lfaX = -0.78; rfaX = -0.52 + b2 * 0.24; rfaZ = 0.28;
-        }
-        lhZ = Math.sin(p * 0.5) * 0.28; rhZ = Math.cos(p * 0.5) * 0.28;
-        lhX = b2 * 0.22; rhX = -b2 * 0.22;
-        rootYaw = MODEL_YAW_OFFSET + Math.sin(p * 0.25) * 0.22;
-      } else if (style === 'edm_hype') {
-        // High-energy bass jumps, alternating fist pumps / windmill arms, rapid twist
-        const jump = Math.abs(b1) * (0.08 + bass * 0.075) + pulse * 0.035;
-        rootY = jump;
-        rootYaw = MODEL_YAW_OFFSET + bh * 0.34;
-        hipsZ = b2 * 0.11; hipsY = -bh * 0.22;
-        spineX = 0.04 - jump * 0.4; spineY = bh * 0.24; spineZ = -hipsZ * 0.6;
-        chestY = bh * 0.20; chestX = 0.03;
-        headX = Math.max(0, bdbl) * 0.14; headZ = -bh * 0.10;
-        lulX = -0.18 + Math.max(0, b1) * 0.28; rulX = -0.18 + Math.max(0, -b1) * 0.28;
-        lulZ = -0.14; rulZ = 0.14;
-        lllX = 0.36 + jump * 1.4; rllX = 0.36 + jump * 1.4;
-        lfX = -jump * 0.8; rfX = -jump * 0.8;
-        if (phrase === 0 || phrase === 2) {
-          // Alternating fist pumps high overhead!
-          laZ = -1.78 - b1 * 0.35; raZ = 1.78 + b1 * 0.35;
-          laX = -0.45 - b1 * 0.28; raX = -0.45 + b1 * 0.28;
-          lfaX = -0.38 - Math.max(0, -b1) * 0.42; rfaX = -0.38 - Math.max(0, b1) * 0.42;
-        } else {
-          // Big double-arm festival bounce!
-          laZ = -1.55 - Math.abs(b1) * 0.42; raZ = 1.55 + Math.abs(b1) * 0.42;
-          laX = -0.42 + b2 * 0.35; raX = -0.42 + b2 * 0.35;
-          lfaX = -0.32 + bdbl * 0.20; rfaX = -0.32 + bdbl * 0.20;
-        }
-        lhZ = -0.25 * b2; rhZ = 0.25 * b2;
-      } else if (style === 'rock_headbang') {
-        // Wide power stance, punchy beat headbang (face stays visible!), air-guitar strum + fret!
-        rootY = Math.abs(b1) * 0.032 + pulse * 0.015;
-        rootYaw = MODEL_YAW_OFFSET - 0.26 + bh * 0.18;
-        hipsX = 0.06; hipsZ = bh * 0.06;
-        spineX = 0.10 + Math.max(0, b1) * 0.09; spineY = 0.10 - bh * 0.14;
-        chestX = 0.06 + Math.max(0, b1) * 0.06; chestY = 0.14;
-        neckX = 0.06; headX = 0.08 + b1 * (0.20 + mid * 0.10); headZ = bh * 0.12;
-        lulX = -0.18; rulX = -0.12; lulZ = -0.22; rulZ = 0.22;
-        lllX = 0.28; rllX = 0.22; lfZ = 0.20; rfZ = -0.20; lfX = -0.10; rfX = -0.10;
-        if (phrase % 2 === 0) {
-          // Air guitar! Left arm frets neck, right arm strums furiously
-          laX = -0.95; laZ = -0.58; lfaX = -0.78; lfaZ = 0.38; lhX = 0.25;
-          raX = -0.68 + bdbl * 0.24; raZ = 0.44; rfaX = -0.88 + bdbl * 0.42; rfaZ = -0.42; rhX = bdbl * 0.45;
-        } else {
-          // High rock fist pump!
-          laZ = -1.78 + b1 * 0.22; laX = -0.42; lfaX = -0.35;
-          raX = -0.78; raZ = 0.38; rfaX = -0.95 + bdbl * 0.26; rfaZ = -0.34;
-        }
-      } else if (style === 'disco_twirl') {
-        // Classic Saturday-Night point-up / point-down diagonal swap + periodic smooth 360 twirl!
-        const twirling = phrase === 3;
-        if (twirling) {
-          rootYaw = MODEL_YAW_OFFSET + ((p * 0.5) % (Math.PI * 2));
-          laZ = -1.35; raZ = 1.35; laX = -0.35; raX = -0.35; lfaX = -0.28; rfaX = -0.28;
-          rootY = Math.abs(b1) * 0.065;
-          lulZ = -0.08; rulZ = 0.08; lllX = 0.16; rllX = 0.16;
-        } else {
-          const flip = bh >= 0 ? 1 : -1;
-          rootY = Math.abs(b1) * 0.048 + pulse * 0.02;
-          rootYaw = MODEL_YAW_OFFSET + bh * 0.28;
-          hipsZ = -bh * 0.16; hipsY = bh * 0.22;
-          spineZ = bh * 0.12; spineY = -bh * 0.18; chestY = -bh * 0.14;
-          headZ = bh * 0.14; headY = -bh * 0.20; headX = Math.max(0, b1) * 0.10;
-          lulZ = -0.09 - Math.max(0, bh) * 0.12; rulZ = 0.09 + Math.max(0, -bh) * 0.12;
-          lulX = -Math.max(0, -b1) * 0.22; rulX = -Math.max(0, b1) * 0.22;
-          lllX = Math.max(0, -b1) * 0.34; rllX = Math.max(0, b1) * 0.34;
-          lfX = -lulX * 0.5; rfX = -rulX * 0.5; lfZ = -lulZ; rfZ = -rulZ;
-          // High diagonal disco point: one arm soaring high up-out, other angled down-across hip!
-          if (flip > 0) {
-            raZ = 2.02 + b1 * 0.14; raX = -0.36; rfaX = -0.14; rhZ = 0.22;
-            laX = -0.38; laZ = -0.32; lfaX = -0.88; lfaZ = 0.42;
+      const sm = (u) => { const c = clamp(u, 0, 1); return c * c * (3 - 2 * c); };
+      const pocket = (ph) => Math.pow(0.5 + 0.5 * Math.sin(ph - 0.18), 1.85);
+
+      // Phase-delayed kinematic chain so motion ripples organically through the body!
+      const pH = p;             // hips & pelvis lead the beat
+      const pS = p - 0.36;      // spine follows
+      const pC = p - 0.68;      // chest rolls after spine
+      const pN = p - 0.96;      // head nods/tilts last (classic dancer pocket lag!)
+      const pA = p - 0.52;      // shoulders follow chest turn
+      const pF = p - 1.02;      // elbows/forearms whip slightly behind upper arms
+      const pW = p - 1.48;      // wrists drag & flick on the off-beat
+
+      const bH = Math.sin(pH), bcH = Math.cos(pH), halfH = Math.sin(pH * 0.5), halfCH = Math.cos(pH * 0.5);
+      const bS = Math.sin(pS), halfS = Math.sin(pS * 0.5), halfCS = Math.cos(pS * 0.5);
+      const bC = Math.sin(pC), halfC = Math.sin(pC * 0.5);
+      const bN = Math.sin(pN), halfN = Math.sin(pN * 0.5);
+      const bA = Math.sin(pA), halfA = Math.sin(pA * 0.5), bcA = Math.cos(pA * 0.5);
+      const bF = Math.sin(pF), halfF = Math.sin(pF * 0.5), bcF = Math.cos(pF * 0.5);
+      const bW = Math.sin(pW), halfW = Math.sin(pW * 0.5), bcW = Math.cos(pW * 0.5);
+      const dbl = Math.sin(pF * 2), dblW = Math.sin(pW * 2);
+
+      // Slow organic bar-to-bar variation so phrases feel improvised, never looped
+      const drift1 = Math.sin(p * 0.125 + 0.6);
+      const drift2 = Math.sin(p * 0.1875 - 1.1);
+      const dropH = pocket(pH);
+      const dropS = pocket(pS);
+      const dropN = pocket(pN);
+
+      const beatFloat = p / (Math.PI * 2);
+      const phIdx = Math.floor(beatFloat / 8) % 4;
+      const phNext = (phIdx + 1) % 4;
+      const phLocal = beatFloat % 8;
+      const fade = phLocal > 6.6 ? sm((phLocal - 6.6) / 1.4) : 0;
+
+      const evalDancePose = (ph) => {
+        const P = {
+          rootX: 0, rootY: 0, rootYaw: MODEL_YAW_OFFSET, rootTiltZ: 0, rootTiltX: 0,
+          hipsX: 0, hipsY: 0, hipsZ: 0,
+          spineX: 0, spineY: 0, spineZ: 0,
+          chestX: 0, chestY: 0, chestZ: 0,
+          neckX: 0, neckY: 0, neckZ: 0,
+          headX: 0, headY: 0, headZ: 0,
+          laX: -0.18, laY: 0, laZ: -0.22, lfaX: -0.35, lfaY: 0, lfaZ: 0, lhX: 0, lhY: 0, lhZ: 0,
+          raX: -0.18, raY: 0, raZ: 0.22, rfaX: -0.35, rfaY: 0, rfaZ: 0, rhX: 0, rhY: 0, rhZ: 0,
+          lulX: 0, lulY: 0, lulZ: -0.05, lllX: 0.12, lllY: 0, lllZ: 0, lfX: -0.06, lfY: 0, lfZ: 0,
+          rulX: 0, rulY: 0, rulZ: 0.05, rllX: 0.12, rllY: 0, rllZ: 0, rfX: -0.06, rfY: 0, rfZ: 0
+        };
+
+        if (style === 'bounce_hiphop') {
+          // Real hip-hop pocket: heavy downbeat drop, grounded lateral shift, staggered chest wave, loose asymmetric swagger
+          const dip = dropH * (0.06 + bass * 0.045) + pulse * 0.018;
+          const wt = halfH;
+          P.rootX = wt * 0.058 + drift1 * 0.01;
+          P.rootY = -dip * 0.55 + Math.abs(halfCH) * 0.018;
+          P.rootYaw = MODEL_YAW_OFFSET + wt * 0.22 + drift1 * 0.14;
+          P.rootTiltZ = -wt * 0.045;
+          P.hipsX = 0.09 + dip * 0.9;
+          P.hipsY = bcH * 0.19 + wt * 0.09;
+          P.hipsZ = wt * (0.14 + bass * 0.04);
+          P.spineX = 0.10 + dropS * 0.08 - bS * 0.03;
+          P.spineY = -halfS * 0.20;
+          P.spineZ = -halfS * 0.09;
+          P.chestX = 0.04 + bC * 0.05;
+          P.chestY = -bcH * 0.14 + halfC * 0.10;
+          P.chestZ = -halfC * 0.07;
+          P.neckX = -0.08;
+          P.headX = dropN * 0.20 + pulse * 0.05;
+          P.headY = halfN * 0.16 + drift2 * 0.10;
+          P.headZ = -halfN * 0.13 + drift1 * 0.05;
+          // Staggered grounded stance: planted leg bends under weight, free knee loosens/taps!
+          const lWt = Math.max(0, -wt), rWt = Math.max(0, wt);
+          P.lulX = -0.24 - dip * 1.9 - lWt * 0.10;
+          P.rulX = -0.18 - dip * 1.6 - rWt * 0.18;
+          P.lulZ = -0.09 - wt * 0.09; P.rulZ = 0.11 - wt * 0.09;
+          P.lllX = 0.36 + dip * 2.3 + rWt * 0.16;
+          P.rllX = 0.36 + dip * 2.1 + lWt * 0.22;
+          P.lfX = -P.lulX * 0.55; P.rfX = -P.rulX * 0.55;
+          P.lfZ = -P.lulZ * 0.85; P.rfZ = -P.rulZ * 0.85;
+          if (ph % 2 === 0) {
+            // Loose two-step pocket arms: right leads forward, left accents slightly wider & delayed
+            P.raX = -0.78 + bA * 0.26 + drift1 * 0.10;
+            P.raZ = 0.36 + Math.max(0, halfA) * 0.24;
+            P.rfaX = -0.92 + bF * 0.28; P.rfaZ = -0.48 - halfF * 0.16; P.rfaY = -bF * 0.28;
+            P.laX = -0.62 - bF * 0.22 + drift2 * 0.12;
+            P.laZ = -0.32 - Math.max(0, -halfF) * 0.20;
+            P.lfaX = -0.82 - bW * 0.26; P.lfaZ = 0.42 + halfW * 0.18; P.lfaY = bW * 0.28;
           } else {
-            laZ = -2.02 - b1 * 0.14; laX = -0.36; lfaX = -0.14; lhZ = -0.22;
-            raX = -0.38; raZ = 0.32; rfaX = -0.88; rfaZ = -0.42;
+            // Cross-body groove wave with natural one-arm hang
+            P.laX = -1.02 + halfA * 0.42; P.laZ = -0.42 + bA * 0.18;
+            P.lfaX = -0.78 - bF * 0.18; P.lfaZ = 0.38 + halfF * 0.38;
+            P.raX = -0.42 - halfF * 0.32; P.raZ = 0.48 + bcF * 0.14;
+            P.rfaX = -0.68 + bW * 0.24; P.rfaZ = -0.32 + halfW * 0.24;
           }
-        }
-      } else if (style === 'desi_bhangra') {
-        // Joyful raised light-bulb wrists soaring overhead, energetic shoulder shrugs, high knee lifts!
-        const lift = b1;
-        rootY = Math.abs(b1) * (0.06 + bass * 0.05) + pulse * 0.025;
-        rootYaw = MODEL_YAW_OFFSET + bh * 0.28;
-        hipsZ = bh * 0.13; hipsY = b1 * 0.16;
-        spineZ = -bh * 0.09 + b2 * 0.06; spineY = -bh * 0.20;
-        chestZ = Math.sin(p * 2) * 0.08; chestX = -0.05;
-        headZ = bh * 0.14; headY = -bh * 0.16; headX = -0.04 + b1 * 0.07;
-        // Classic alternating bhangra knee hops!
-        lulX = -Math.max(0, lift) * 0.62 - 0.10; rulX = -Math.max(0, -lift) * 0.62 - 0.10;
-        lllX = Math.max(0, lift) * 0.78 + 0.18; rllX = Math.max(0, -lift) * 0.78 + 0.18;
-        lulZ = -0.10; rulZ = 0.10; lfX = -0.20; rfX = -0.20;
-        if (phrase % 2 === 0) {
-          // Both hands soaring high overhead twisting light-bulbs!
-          laZ = -1.82 - mid * 0.16; raZ = 1.82 + mid * 0.16;
-          laX = -0.36 + b1 * 0.18; raX = -0.36 - b1 * 0.18;
-          lfaX = -0.42; rfaX = -0.42; lfaZ = 0.36 + bdbl * 0.18; rfaZ = -0.36 - bdbl * 0.18;
-          lfaY = bdbl * 0.65; rfaY = -bdbl * 0.65;
-          lhY = bdbl * 0.85; rhY = -bdbl * 0.85;
+          P.lhX = bW * 0.28; P.rhX = -bcW * 0.28;
+          P.lhY = treb * 0.38 * halfW; P.rhY = -treb * 0.38 * halfCW;
+        } else if (style === 'lofi_sway') {
+          // Dreamy figure-8 body wave, effortless shoulder float, soft trailing wrists
+          const s = Math.sin(pH * 0.5);
+          const sSlow = Math.sin(pH * 0.25);
+          P.rootX = s * 0.052;
+          P.rootY = -pocket(pH * 0.5) * 0.022 + Math.sin(pH * 0.25) * 0.008;
+          P.rootYaw = MODEL_YAW_OFFSET + sSlow * 0.24 + drift1 * 0.08;
+          P.hipsZ = s * 0.11; P.hipsY = Math.cos(pH * 0.25) * 0.12; P.hipsX = 0.02;
+          P.spineZ = -halfS * 0.095; P.spineY = -P.hipsY * 0.65; P.spineX = 0.03 + bS * 0.025;
+          P.chestZ = -halfC * 0.08; P.chestY = Math.sin(pC * 0.25) * 0.11;
+          P.neckZ = halfN * 0.07; P.headZ = halfN * 0.15 + drift2 * 0.05;
+          P.headY = Math.sin(pN * 0.25) * 0.20; P.headX = 0.05 + bN * 0.045;
+          P.lulX = -0.10 - Math.max(0, s) * 0.11; P.rulX = -0.10 - Math.max(0, -s) * 0.11;
+          P.lulZ = -0.05 - s * 0.06; P.rulZ = 0.05 - s * 0.06;
+          P.lllX = 0.16 + Math.max(0, s) * 0.14; P.rllX = 0.16 + Math.max(0, -s) * 0.14;
+          P.lfX = -0.06; P.rfX = -0.06; P.lfZ = -P.lulZ; P.rfZ = -P.rulZ;
+          if (ph < 2) {
+            // Soft floating sweep — right hand drifts higher than left
+            P.raZ = 0.56 + Math.max(0, halfA) * 0.36; P.raX = -0.34 + bA * 0.16;
+            P.rfaX = -0.62 + bF * 0.18; P.rfaZ = -0.18 + halfF * 0.22;
+            P.laZ = -0.34 - Math.max(0, -halfF) * 0.26; P.laX = -0.22 - bF * 0.14;
+            P.lfaX = -0.52 - bW * 0.16; P.lfaZ = 0.24 - halfW * 0.18;
+          } else {
+            // Gentle cheek-near-hand sway
+            P.raZ = 0.78 + halfCA * 0.22; P.raX = -0.64 + bA * 0.16; P.rfaX = -0.84 + bF * 0.18; P.rfaZ = 0.24;
+            P.laZ = -0.28 + drift1 * 0.08; P.laX = -0.28 + bF * 0.12; P.lfaX = -0.66;
+          }
+          P.lhZ = halfW * 0.26; P.rhZ = bcW * 0.28; P.lhX = bW * 0.18; P.rhX = -bW * 0.18;
+        } else if (style === 'edm_hype') {
+          // Explosive spring-cushioned festival bounce, staggered fist pumps, dynamic rib bounce
+          const hop = Math.pow(Math.max(0, Math.sin(pH)), 1.35) * (0.075 + bass * 0.065) + pulse * 0.025;
+          const crouch = Math.pow(Math.max(0, -Math.sin(pH)), 1.6) * 0.045;
+          P.rootX = halfH * 0.052;
+          P.rootY = hop - crouch;
+          P.rootYaw = MODEL_YAW_OFFSET + halfH * 0.30;
+          P.hipsZ = halfCH * 0.11; P.hipsY = -halfH * 0.20;
+          P.spineX = crouch * 1.4 - hop * 0.35; P.spineY = halfS * 0.22; P.spineZ = -halfS * 0.08;
+          P.chestY = halfC * 0.18; P.chestX = 0.04;
+          P.headX = 0.02 + Math.max(0, Math.sin(pN * 2)) * 0.12; P.headZ = -halfN * 0.11;
+          P.headY = halfN * 0.12;
+          P.lulX = -0.20 - crouch * 2.2 + Math.max(0, bH) * 0.26;
+          P.rulX = -0.20 - crouch * 2.2 + Math.max(0, -bH) * 0.26;
+          P.lulZ = -0.12; P.rulZ = 0.12;
+          P.lllX = 0.34 + crouch * 3.0 + hop * 1.1; P.rllX = 0.34 + crouch * 3.0 + hop * 1.1;
+          P.lfX = -0.14; P.rfX = -0.14;
+          if (ph === 0 || ph === 2) {
+            // Asymmetric high fist pump: one arm blasts up while off-arm rides mid-chest!
+            const side = (ph === 0) ? 1 : -1;
+            if (side > 0) {
+              P.raZ = 1.72 + bA * 0.32; P.raX = -0.44 - bA * 0.24; P.rfaX = -0.34 - Math.max(0, -bF) * 0.44;
+              P.laZ = -0.58 + halfF * 0.26; P.laX = -0.52 + bF * 0.28; P.lfaX = -0.82; P.lfaZ = 0.35;
+            } else {
+              P.laZ = -1.72 - bA * 0.32; P.laX = -0.44 - bA * 0.24; P.lfaX = -0.34 - Math.max(0, -bF) * 0.44;
+              P.raZ = 0.58 - halfF * 0.26; P.raX = -0.52 + bF * 0.28; P.rfaX = -0.82; P.rfaZ = -0.35;
+            }
+          } else {
+            // Big staggered hands-up festival wave
+            P.laZ = -1.52 - Math.abs(bA) * 0.36; P.raZ = 1.52 + Math.abs(bF) * 0.36;
+            P.laX = -0.38 + bcA * 0.30; P.raX = -0.38 - bcF * 0.30;
+            P.lfaX = -0.30 + dbl * 0.16; P.rfaX = -0.30 - dblW * 0.16;
+          }
+          P.lhZ = -0.22 * bcW; P.rhZ = 0.22 * bW;
+        } else if (style === 'rock_headbang') {
+          // Grounded power stance, natural delayed neck whip (head stays visible!), loose air-guitar strum
+          P.rootX = halfH * 0.036;
+          P.rootY = -dropH * 0.032 + pulse * 0.012;
+          P.rootYaw = MODEL_YAW_OFFSET - 0.22 + halfH * 0.18;
+          P.hipsX = 0.07; P.hipsZ = halfH * 0.07;
+          P.spineX = 0.09 + dropS * 0.08; P.spineY = 0.09 - halfS * 0.14;
+          P.chestX = 0.05 + dropS * 0.06; P.chestY = 0.12 - halfC * 0.08;
+          P.neckX = 0.05; P.headX = 0.06 + bN * (0.19 + mid * 0.10); P.headZ = halfN * 0.13; P.headY = 0.08;
+          P.lulX = -0.22; P.rulX = -0.14; P.lulZ = -0.22; P.rulZ = 0.22;
+          P.lllX = 0.32; P.rllX = 0.24; P.lfZ = 0.20; P.rfZ = -0.20; P.lfX = -0.10; P.rfX = -0.10;
+          if (ph % 2 === 0) {
+            P.laX = -0.92 + drift1 * 0.08; P.laZ = -0.56; P.lfaX = -0.78 + bF * 0.10; P.lfaZ = 0.36; P.lhX = 0.22;
+            P.raX = -0.66 + dbl * 0.22; P.raZ = 0.44; P.rfaX = -0.84 + dblW * 0.38; P.rfaZ = -0.40; P.rhX = dblW * 0.42;
+          } else {
+            P.laZ = -1.72 + bA * 0.22; P.laX = -0.42; P.lfaX = -0.32 - Math.max(0, -bF) * 0.25;
+            P.raX = -0.72 + halfF * 0.14; P.raZ = 0.38; P.rfaX = -0.92 + dblW * 0.24; P.rfaZ = -0.34;
+          }
+        } else if (style === 'disco_twirl') {
+          // Real Saturday-Night hip tilt + grounded step-point + graceful spin with trailing arms
+          if (ph === 3) {
+            P.rootYaw = MODEL_YAW_OFFSET + ((p * 0.5) % (Math.PI * 2));
+            P.rootY = Math.pow(Math.abs(bH), 1.4) * 0.055;
+            P.laZ = -1.28; P.raZ = 1.18; P.laX = -0.32; P.raX = -0.42; P.lfaX = -0.32; P.rfaX = -0.44;
+            P.headZ = 0.08; P.lulZ = -0.07; P.rulZ = 0.07; P.lllX = 0.18; P.rllX = 0.18;
+          } else {
+            const side = sm((halfH + 0.35) / 0.7); // smooth L <-> R transition instead of hard snap!
+            P.rootX = halfH * 0.062;
+            P.rootY = -dropH * 0.028 + Math.abs(halfCH) * 0.036 + pulse * 0.015;
+            P.rootYaw = MODEL_YAW_OFFSET + halfH * 0.26;
+            P.hipsZ = -halfH * 0.17; P.hipsY = halfH * 0.20;
+            P.spineZ = halfS * 0.13; P.spineY = -halfS * 0.18; P.chestY = -halfC * 0.14;
+            P.headZ = halfN * 0.14; P.headY = -halfN * 0.18; P.headX = dropN * 0.10;
+            P.lulZ = -0.08 - Math.max(0, halfH) * 0.11; P.rulZ = 0.08 + Math.max(0, -halfH) * 0.11;
+            P.lulX = -Math.max(0, -bH) * 0.20 - 0.06; P.rulX = -Math.max(0, bH) * 0.20 - 0.06;
+            P.lllX = Math.max(0, -bH) * 0.34 + 0.12; P.rllX = Math.max(0, bH) * 0.34 + 0.12;
+            P.lfX = -P.lulX * 0.5; P.rfX = -P.rulX * 0.5; P.lfZ = -P.lulZ; P.rfZ = -P.rulZ;
+            // Smooth cross-diagonal arm sweep soaring up and across hip!
+            P.raZ = THREE.MathUtils.lerp(0.32, 1.98 + bA * 0.14, side);
+            P.raX = THREE.MathUtils.lerp(-0.40, -0.34, side);
+            P.rfaX = THREE.MathUtils.lerp(-0.88, -0.16, side);
+            P.rfaZ = THREE.MathUtils.lerp(-0.42, 0.06, side);
+            P.laZ = THREE.MathUtils.lerp(-1.98 - bA * 0.14, -0.32, side);
+            P.laX = THREE.MathUtils.lerp(-0.34, -0.40, side);
+            P.lfaX = THREE.MathUtils.lerp(-0.16, -0.88, side);
+            P.lfaZ = THREE.MathUtils.lerp(-0.06, 0.42, side);
+            P.lhZ = -bW * 0.20; P.rhZ = bW * 0.20;
+          }
+        } else if (style === 'desi_bhangra') {
+          // Joyful grounded bounce, authentic shoulder pump (chakde!), wrist light-bulb twists, organic knee lifts
+          const lLift = Math.pow(Math.max(0, bH), 1.45);
+          const rLift = Math.pow(Math.max(0, -bH), 1.45);
+          P.rootX = halfH * 0.056;
+          P.rootY = Math.pow(Math.abs(bH), 1.35) * (0.048 + bass * 0.042) + pulse * 0.02;
+          P.rootYaw = MODEL_YAW_OFFSET + halfH * 0.24;
+          P.hipsZ = halfH * 0.13; P.hipsY = bH * 0.14;
+          P.spineZ = -halfS * 0.09 + bcA * 0.05; P.spineY = -halfS * 0.18;
+          P.chestZ = Math.sin(pC * 2) * 0.075; P.chestX = -0.04;
+          P.headZ = halfN * 0.14; P.headY = -halfN * 0.15; P.headX = -0.04 + bN * 0.07;
+          P.lulX = -lLift * 0.56 - 0.10; P.rulX = -rLift * 0.56 - 0.10;
+          P.lllX = lLift * 0.72 + 0.18; P.rllX = rLift * 0.72 + 0.18;
+          P.lulZ = -0.10; P.rulZ = 0.10; P.lfX = -0.18; P.rfX = -0.18;
+          if (ph % 2 === 0) {
+            P.laZ = -1.74 - mid * 0.14 + drift1 * 0.10; P.raZ = 1.84 + mid * 0.14 + drift2 * 0.10;
+            P.laX = -0.34 + bA * 0.18; P.raX = -0.38 - bF * 0.18;
+            P.lfaX = -0.44; P.rfaX = -0.40;
+            P.lfaZ = 0.34 + dbl * 0.16; P.rfaZ = -0.34 - dblW * 0.16;
+            P.lfaY = dbl * 0.58; P.rfaY = -dblW * 0.58;
+            P.lhY = dblW * 0.82; P.rhY = -dbl * 0.82;
+          } else {
+            // Energetic asymmetric shoulder bounce
+            P.laZ = -1.22 - halfA * 0.14; P.raZ = 1.22 - halfF * 0.14;
+            P.laX = -0.42 + dbl * 0.20; P.raX = -0.42 - dbl * 0.20;
+            P.lfaX = -0.82; P.rfaX = -0.82; P.lfaZ = 0.34; P.rfaZ = -0.34;
+            P.lhZ = dblW * 0.40; P.rhZ = -dblW * 0.40;
+          }
+        } else if (style === 'kpop_sharp') {
+          // Crisp syncopated isolations WITH realistic follow-through on wrists & head!
+          const snap = Math.tanh(bH * 2.5);
+          const snapC = Math.tanh(bC * 2.5);
+          const snapH = Math.tanh(halfH * 2.4);
+          P.rootX = snapH * 0.056;
+          P.rootY = -Math.pow(Math.max(0, snap), 1.5) * 0.036 + pulse * 0.018;
+          P.rootYaw = MODEL_YAW_OFFSET + snapH * 0.26;
+          P.hipsZ = -snapH * 0.14; P.hipsY = snap * 0.18;
+          P.spineZ = snapH * 0.09; P.spineY = -snapC * 0.20; P.chestY = snapC * 0.16; P.chestZ = -snapC * 0.08;
+          P.headZ = -halfN * 0.14; P.headY = bN * 0.16; P.headX = dropN * 0.09;
+          P.lulZ = -0.07 - Math.max(0, snapH) * 0.11; P.rulZ = 0.07 + Math.max(0, -snapH) * 0.11;
+          P.lulX = -Math.max(0, snap) * 0.20; P.rulX = -Math.max(0, -snap) * 0.20;
+          P.lllX = Math.max(0, snap) * 0.32 + 0.08; P.rllX = Math.max(0, -snap) * 0.32 + 0.08;
+          P.lfX = -P.lulX * 0.45; P.rfX = -P.rulX * 0.45; P.lfZ = -P.lulZ; P.rfZ = -P.rulZ;
+          if (ph === 0 || ph === 2) {
+            P.laX = -1.20 + Math.tanh(bA * 2.4) * 0.32; P.raX = -1.06 - Math.tanh(bF * 2.4) * 0.32;
+            P.laZ = -0.44; P.raZ = 0.46;
+            P.lfaX = -0.92 - halfF * 0.32; P.rfaX = -0.88 + halfF * 0.32;
+            P.lfaZ = 0.46 * snapH; P.rfaZ = 0.42 * snapH;
+            P.lhY = bW * 0.48; P.rhY = -bW * 0.48;
+          } else {
+            P.laX = -0.82 + bA * 0.14; P.laZ = -0.66 - Math.max(0, snapH) * 0.42; P.lfaX = -0.72; P.lfaZ = 0.52;
+            P.raX = -1.42 + bF * 0.14; P.raZ = 0.34; P.rfaX = -0.84; P.rfaZ = -0.34;
+          }
         } else {
-          // Wide shoulder-shrug groove!
-          laZ = -1.25; raZ = 1.25; laX = -0.45 + bdbl * 0.22; raX = -0.45 - bdbl * 0.22;
-          lfaX = -0.82; rfaX = -0.82; lfaZ = 0.35; rfaZ = -0.35;
-          lhZ = bdbl * 0.45; rhZ = -bdbl * 0.45;
+          // pop_groove: effortless step-touch, natural weighted pocket, hip figure-8, asymmetric wave & clap!
+          const wt = halfH;
+          const lWt = Math.max(0, -wt), rWt = Math.max(0, wt);
+          P.rootX = wt * 0.062 + drift1 * 0.01;
+          P.rootY = -dropH * (0.042 + bass * 0.025) + Math.abs(halfCH) * 0.024 + pulse * 0.015;
+          P.rootYaw = MODEL_YAW_OFFSET + wt * 0.22 + drift1 * 0.10;
+          P.hipsZ = wt * 0.14; P.hipsY = bcH * 0.16; P.hipsX = 0.04 + dropH * 0.03;
+          P.spineZ = -halfS * 0.095; P.spineY = -halfS * 0.15; P.spineX = 0.04 + dropS * 0.04;
+          P.chestY = -halfC * 0.15 + drift2 * 0.05; P.chestZ = -halfC * 0.055;
+          P.neckZ = halfN * 0.05;
+          P.headZ = halfN * 0.11 + drift1 * 0.04; P.headY = -halfN * 0.14 + drift2 * 0.06; P.headX = dropN * 0.11;
+          // True step-touch weight transfer!
+          P.lulZ = -0.07 - rWt * 0.12; P.rulZ = 0.07 + lWt * 0.12;
+          P.lulX = -0.08 - lWt * 0.18 - dropH * 0.16; P.rulX = -0.08 - rWt * 0.18 - dropH * 0.16;
+          P.lllX = 0.16 + lWt * 0.26 + dropH * 0.22; P.rllX = 0.16 + rWt * 0.26 + dropH * 0.22;
+          P.lfX = -P.lulX * 0.55; P.rfX = -P.rulX * 0.55;
+          P.lfZ = -P.lulZ * 0.85; P.rfZ = -P.rulZ * 0.85;
+          if (ph % 2 === 0) {
+            // Natural asymmetric pop arms — right sweeps higher & wider, left keeps groovy rhythm near waist/chest!
+            P.raZ = 0.72 + Math.max(0, halfA) * 0.58 + mid * 0.12;
+            P.raX = -0.44 + bA * 0.28;
+            P.rfaX = -0.58 + bF * 0.26; P.rfaZ = -0.18 + halfF * 0.24;
+            P.laZ = -0.48 - Math.max(0, -halfF) * 0.42;
+            P.laX = -0.36 - bF * 0.24;
+            P.lfaX = -0.72 - bW * 0.22; P.lfaZ = 0.26 - halfW * 0.20;
+          } else {
+            // Playful off-center groove clap on the downbeat pocket!
+            const cl = pocket(pA);
+            P.laX = -0.92 + drift1 * 0.08; P.raX = -0.88 - drift1 * 0.08;
+            P.laZ = -0.40 + cl * 0.28; P.raZ = 0.40 - cl * 0.28;
+            P.lfaX = -0.74 - bF * 0.10; P.rfaX = -0.74 + bF * 0.10;
+            P.lfaZ = 0.36 + cl * 0.28; P.rfaZ = -0.36 - cl * 0.28;
+          }
+          P.lhZ = bcW * 0.26; P.rhZ = -bW * 0.26;
+          P.lhX = bW * 0.14; P.rhX = -bcW * 0.14;
         }
-      } else if (style === 'kpop_sharp') {
-        // Snappy syncopated wrist flicks, crisp chest isolations, diagonal tilts!
-        const snap = Math.tanh(b1 * 3.0);
-        const snapH = Math.tanh(bh * 3.0);
-        rootY = Math.abs(snap) * 0.045 + pulse * 0.025;
-        rootYaw = MODEL_YAW_OFFSET + snapH * 0.28;
-        hipsZ = -snapH * 0.14; hipsY = snap * 0.20;
-        spineZ = snapH * 0.10; spineY = -snap * 0.22; chestY = snapH * 0.18; chestZ = -snapH * 0.09;
-        headZ = -snapH * 0.14; headY = snap * 0.18; headX = Math.max(0, snap) * 0.08;
-        lulZ = -0.08 - Math.max(0, snapH) * 0.12; rulZ = 0.08 + Math.max(0, -snapH) * 0.12;
-        lulX = -Math.max(0, snap) * 0.22; rulX = -Math.max(0, -snap) * 0.22;
-        lllX = Math.max(0, snap) * 0.35; rllX = Math.max(0, -snap) * 0.35;
-        lfX = -lulX * 0.45; rfX = -rulX * 0.45; lfZ = -lulZ; rfZ = -rulZ;
-        if (phrase === 0 || phrase === 2) {
-          laX = -1.25 + snap * 0.35; raX = -1.25 - snap * 0.35;
-          laZ = -0.45; raZ = 0.45;
-          lfaX = -0.95 - snapH * 0.35; rfaX = -0.95 + snapH * 0.35;
-          lfaZ = 0.48 * snapH; rfaZ = 0.48 * snapH;
-          lhY = snap * 0.55; rhY = -snap * 0.55;
-        } else {
-          // Crisp side-wave heart/pose accent
-          laX = -0.85; laZ = -0.68 - Math.max(0, snapH) * 0.45; lfaX = -0.72; lfaZ = 0.55;
-          raX = -1.48; raZ = 0.36; rfaX = -0.85; rfaZ = -0.35;
-        }
-      } else {
-        // Default: pop_groove (step-touch, figure-8 hips, upbeat arm sweeps, claps!)
-        rootY = Math.abs(b1) * (0.048 + bass * 0.04) + pulse * 0.022;
-        rootYaw = MODEL_YAW_OFFSET + bh * 0.24;
-        hipsZ = bh * 0.14; hipsY = b2 * 0.16; hipsX = 0.02;
-        spineZ = -bh * 0.09; spineY = -hipsY * 0.75; chestY = -bh * 0.16;
-        headZ = bh * 0.10; headY = -bh * 0.12; headX = Math.max(0, b1) * 0.12;
-        lulZ = -0.09 - Math.max(0, bh) * 0.14; rulZ = 0.09 + Math.max(0, -bh) * 0.14;
-        lulX = -Math.max(0, b1) * 0.20; rulX = -Math.max(0, -b1) * 0.20;
-        lllX = Math.max(0, b1) * 0.32; rllX = Math.max(0, -b1) * 0.32;
-        lfX = -lulX * 0.5; rfX = -rulX * 0.5; lfZ = -lulZ; rfZ = -rulZ;
-        if (phrase % 2 === 0) {
-          laZ = -0.85 + bh * 0.58; raZ = 0.85 + bh * 0.58;
-          laX = -0.45 + b1 * 0.38; raX = -0.45 - b1 * 0.38;
-          lfaX = -0.62 - mid * 0.2; rfaX = -0.62 - mid * 0.2;
-        } else {
-          // Cute center clap on downbeat!
-          const cl = Math.max(0, b1);
-          laX = -0.95; raX = -0.95; laZ = -0.35 + cl * 0.30; raZ = 0.35 - cl * 0.30;
-          lfaX = -0.75; rfaX = -0.75; lfaZ = 0.38 + cl * 0.28; rfaZ = -0.38 - cl * 0.28;
-        }
-        lhZ = b2 * 0.28; rhZ = -b2 * 0.28;
-      }
+        return P;
+      };
+
+      const A = evalDancePose(phIdx);
+      const B = fade > 0.001 ? evalDancePose(phNext) : A;
+      const mix = (k) => (fade > 0.001 ? THREE.MathUtils.lerp(A[k], B[k], fade) : A[k]);
+      rootX = mix('rootX'); rootY = mix('rootY');
+      rootYaw = mix('rootYaw'); rootTiltZ = mix('rootTiltZ'); rootTiltX = mix('rootTiltX');
+      hipsX = mix('hipsX'); hipsY = mix('hipsY'); hipsZ = mix('hipsZ');
+      spineX = mix('spineX'); spineY = mix('spineY'); spineZ = mix('spineZ');
+      chestX = mix('chestX'); chestY = mix('chestY'); chestZ = mix('chestZ');
+      neckX = mix('neckX'); neckY = mix('neckY'); neckZ = mix('neckZ');
+      headX = mix('headX'); headY = mix('headY'); headZ = mix('headZ');
+      laX = mix('laX'); laY = mix('laY'); laZ = mix('laZ');
+      lfaX = mix('lfaX'); lfaY = mix('lfaY'); lfaZ = mix('lfaZ');
+      lhX = mix('lhX'); lhY = mix('lhY'); lhZ = mix('lhZ');
+      raX = mix('raX'); raY = mix('raY'); raZ = mix('raZ');
+      rfaX = mix('rfaX'); rfaY = mix('rfaY'); rfaZ = mix('rfaZ');
+      rhX = mix('rhX'); rhY = mix('rhY'); rhZ = mix('rhZ');
+      lulX = mix('lulX'); lulY = mix('lulY'); lulZ = mix('lulZ');
+      lllX = mix('lllX'); lllY = mix('lllY'); lllZ = mix('lllZ');
+      lfX = mix('lfX'); lfY = mix('lfY'); lfZ = mix('lfZ');
+      rulX = mix('rulX'); rulY = mix('rulY'); rulZ = mix('rulZ');
+      rllX = mix('rllX'); rllY = mix('rllY'); rllZ = mix('rllZ');
+      rfX = mix('rfX'); rfY = mix('rfY'); rfZ = mix('rfZ');
+      lpX = 0.08 + dropS * 0.08; rpX = 0.08 + dropS * 0.08;
+      lpZ = -0.06 - halfS * 0.06; rpZ = 0.06 - halfS * 0.06;
       break;
     }
-    case 'dance': {
-      applyPostureBase();
-      const d = Math.sin(tClock * 8.4);
-      const d2 = Math.cos(tClock * 8.4);
-      if (state.posture === 'floor') rootY = Math.abs(d) * 0.085;
-      rootYaw = MODEL_YAW_OFFSET + d * 0.34;
-      hipsZ = d * 0.09; spineX = 0.05; headZ = -d * 0.14;
-      laZ = -0.85 + d2 * 0.55; raZ = 0.85 + d2 * 0.55;
-      laX = -0.35 + d * 0.32; raX = -0.35 - d * 0.32;
-      lfaX = -0.58; rfaX = -0.58;
-      lpZ = -0.18 - d * 0.16; rpZ = 0.18 - d * 0.16;
-      break;
-    }
-    case 'typing':
-    case 'type_with_user': {
+    case 'typing': {
       applyPostureBase();
       const tap = Math.sin(tClock * 18);
       spineX = 0.10; headX = 0.20 + Math.sin(tClock * 3.8) * 0.035;
@@ -2912,24 +3013,30 @@ function animate(nowMs) {
   chibiRoot.rotation.z = damp(chibiRoot.rotation.z, rootTiltZ, 11, dt);
 
   if (chibiReady) {
-    const rate = state.anim === 'fall' ? 18 : state.anim === 'dance_music' ? 15 : 11;
-    setBone('Hips', hipsX, hipsY, hipsZ, rate, dt);
-    setBone('Spine', spineX, spineY, spineZ, rate, dt);
-    setBone('Chest', chestX, chestY, chestZ, rate, dt);
-    setBone('Neck', neckX, neckY, neckZ, rate, dt);
-    setBone('Head', headX, headY, headZ, rate, dt);
-    setBone('LeftArm', laX, laY, laZ, rate, dt);
-    setBone('LeftForeArm', lfaX, lfaY, lfaZ, rate + 2, dt);
-    setBone('LeftHand', lhX, lhY, lhZ, rate + 2, dt);
-    setBone('RightArm', raX, raY, raZ, rate, dt);
-    setBone('RightForeArm', rfaX, rfaY, rfaZ, rate + 2, dt);
-    setBone('RightHand', rhX, rhY, rhZ, rate + 2, dt);
-    setBone('LeftUpLeg', lulX, lulY, lulZ, rate, dt);
-    setBone('LeftLowLeg', lllX, lllY, lllZ, rate, dt);
-    setBone('LeftFoot', lfX, lfY, lfZ, rate, dt);
-    setBone('RightUpLeg', rulX, rulY, rulZ, rate, dt);
-    setBone('RightLowLeg', rllX, rllY, rllZ, rate, dt);
-    setBone('RightFoot', rfX, rfY, rfZ, rate, dt);
+    const isDance = state.anim === 'dance_music' || state.anim === 'dance';
+    const rate = state.anim === 'fall' ? 18 : isDance ? 10.5 : 11;
+    const torsoR = isDance ? 9.0 : rate;
+    const headR = isDance ? 7.8 : rate;
+    const armR = isDance ? 11.2 : rate;
+    const foreR = isDance ? 13.0 : rate + 2;
+    const handR = isDance ? 15.5 : rate + 2;
+    setBone('Hips', hipsX, hipsY, hipsZ, isDance ? 11.5 : rate, dt);
+    setBone('Spine', spineX, spineY, spineZ, torsoR, dt);
+    setBone('Chest', chestX, chestY, chestZ, torsoR - 0.6, dt);
+    setBone('Neck', neckX, neckY, neckZ, headR + 0.5, dt);
+    setBone('Head', headX, headY, headZ, headR, dt);
+    setBone('LeftArm', laX, laY, laZ, armR, dt);
+    setBone('LeftForeArm', lfaX, lfaY, lfaZ, foreR, dt);
+    setBone('LeftHand', lhX, lhY, lhZ, handR, dt);
+    setBone('RightArm', raX, raY, raZ, armR, dt);
+    setBone('RightForeArm', rfaX, rfaY, rfaZ, foreR, dt);
+    setBone('RightHand', rhX, rhY, rhZ, handR, dt);
+    setBone('LeftUpLeg', lulX, lulY, lulZ, isDance ? 11.5 : rate, dt);
+    setBone('LeftLowLeg', lllX, lllY, lllZ, isDance ? 12.2 : rate, dt);
+    setBone('LeftFoot', lfX, lfY, lfZ, isDance ? 13.0 : rate, dt);
+    setBone('RightUpLeg', rulX, rulY, rulZ, isDance ? 11.5 : rate, dt);
+    setBone('RightLowLeg', rllX, rllY, rllZ, isDance ? 12.2 : rate, dt);
+    setBone('RightFoot', rfX, rfY, rfZ, isDance ? 13.0 : rate, dt);
     setBone('LeftPigtail', clamp(pigtailSpring.lx, -0.22, 0.22), 0, clamp(pigtailSpring.lz, -0.20, 0.18), 22, dt);
     setBone('RightPigtail', clamp(pigtailSpring.rx, -0.22, 0.22), 0, clamp(pigtailSpring.rz, -0.18, 0.20), 22, dt);
   }
@@ -3080,7 +3187,6 @@ window.__kira = {
     winY: Math.round(state.winY),
     paused: state.paused,
     onDesktop: state.onDesktop,
-    typingActive: state.typingActive,
     hopPhase: state.hopDown?.phase || null,
     iconPhase: state.iconTask?.phase || null,
     cornerMove: Boolean(state.cornerMove),
