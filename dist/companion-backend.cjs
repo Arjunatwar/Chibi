@@ -1838,6 +1838,8 @@ try {
 
   const MUSIC_APP_RE = /spotify|apple\s*music|music\.youtube|youtubemusic|amazon\s*music|deezer|tidal|soundcloud|jiosaavn|saavn|gaana|wynk|aimp|foobar|winamp|groove|musicbee|zune/i;
   const VIDEO_APP_RE = /netflix|prime\s*video|hotstar|jiohotstar|disney|vlc|mpv|mpc-hc|mpc-be|plex|crunchyroll|potplayer|kmplayer|movies|media\s*player|kodi|stremio/i;
+  const SHORT_RE = /\b(instagram|reels?|youtube\s*shorts?|tiktok|yt\s*shorts?|snapchat|spotlight)\b|(?<!\w)#(?:shorts?|reels?)\b/i;
+  const MOVIE_TITLE_RE = /\b(full\s+movie|official\s+trailer|season\s+\d+|episode\s+\d+|\bs\d{1,2}e\d{1,2}\b|web\s*series|netflix|prime\s+video|hotstar|jiohotstar|disney\+?|crunchyroll|stremio|plex|vlc|mpv)\b/i;
   const MUSIC_CHANNEL_RE = /(?:^|\s)(?:vevo|t[\s\-]?series|universal\s+music|sony\s+music|saregama|zee\s+music|tips\s+official|yrf|speed\s+records|desi\s+melodies|white\s+hill\s+music|records|music\s+india|music\s+label|monstercat|ncs|nocopyrightsounds|lofi\s+girl|chilledcow|colors\s+studios|coke\s+studio)\b|-\s*topic$/i;
   const STRONG_MUSIC_RE = /\b(official\s+music\s+video|official\s+audio|official\s+lyric(?:al|\s+video)?|lyric(?:al|\s+video)?|lyrics\s+video|full\s+song|video\s+song|full\s+video\s+song|audio\s+song|music\s+video|film\s+version|movie\s+version|song\s+version|dance\s+version|unplugged|reprise|acoustic\s+version|karaoke|remix|slowed\s*\+?\s*reverb|mashup|cover\s+song|original\s+soundtrack|\bost\b|\bbgm\b|feat\.|ft\.|full\s+album|jukebox|lo[\s\-]?fi\s+(?:beats?|hip[\s\-]?hop|mix|playlist|radio)|phonk\s+mix|dj\s+mix|punjabi\s+song|hindi\s+song|english\s+song|bhangra\s+song)\b/i;
   const STRONG_MUSIC_ARTIST_RE = /\b(b\s*praak|jaani|pritam|arijit\s+singh|shreya\s+ghoshal|a\.?\s*r\.?\s*rahman|anirudh|diljit|honey\s+singh|badshah|atif\s+aslam|vishal[\s\-]?shekhar|sunidhi\s+chauhan|neha\s+kakkar|sonu\s+nigam|jubin\s+nautiyal|karan\s+aujla|ap\s+dhillon|sidhu\s+moosewala|shubh|alan\s+walker|taylor\s+swift|the\s+weeknd|bts|blackpink|eminem|drake|kendrick\s+lamar|bruno\s+mars|ed\s+sheeran)\b/i;
@@ -2030,6 +2032,14 @@ try {
     }
 
     const mediaKey = `${kind}|${rawKey}`;
+    const fgTitle = String(windowsCache?.data?.activeWindow?.title || '');
+    const subtypeLabel = `${s.app || ''} ${title} ${artist} ${fgTitle}`;
+    let mediaSubtype = '';
+    if (kind === 'video') {
+      if (VIDEO_APP_RE.test(s.app) || MOVIE_TITLE_RE.test(subtypeLabel)) mediaSubtype = 'movie';
+      else if (SHORT_RE.test(subtypeLabel)) mediaSubtype = 'short';
+      else mediaSubtype = 'video';
+    }
     let danceStyle = '';
     if (kind === 'music') {
       if (mediaKey !== lastMediaKey || !lastDanceStyle) {
@@ -2045,6 +2055,7 @@ try {
       ok: true,
       enabled: true,
       kind,
+      mediaSubtype,
       needsAsk,
       suggestedKind,
       rawKey,

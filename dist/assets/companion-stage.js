@@ -58,7 +58,9 @@ const SLEEPY_LINES = ['Getting kinda sleepy…', 'Resting my eyes a sec…', 'Li
 const POUTY_LINES = ['Hmph. Ignoring me, huh.', 'Fine, I’ll entertain myself.', 'I see how it is…', 'Quiet treatment today?'];
 const BOOK_LINES = ['This chapter is interesting.', 'Reading quietly…', 'Didn’t expect that twist!', 'Good story so far.', 'Flipping to the next page…', 'Quiet reading time~'];
 const CHAIR_LINES = ['Taking a quick seat.', 'Chair time for a bit.', 'Feet needed a break!', 'Cozy break~'];
-const MOVIE_LINES = ['Movie time! Popcorn ready~', 'Cozy seat deployed!', 'Ooh, what are we watching?', 'Best seat in the house!'];
+const MOVIE_LINES = ['Movie time! Popcorn ready~', 'Cozy movie seat deployed!', 'Best seat in the house!'];
+const VIDEO_WATCH_LINES = ['Ooh, what are we watching?', 'Grabbing my chair to watch~', 'Pulling up a seat!'];
+const SHORT_LINES = ['Scrolling reels~', 'Ooh, quick reel!', 'Fun clip!'];
 const CLIMB_LINES = ['Ooh, windowed tab! Climbing up~', 'Going to check out that edge.', 'Climbing up~', 'Looks comfy up there!', 'Heading up top~'];
 const HOP_DOWN_LINES = ['Hopping down~', 'Heading back to the taskbar!', 'Coming down carefully!', 'Geronimo~', 'Time to stretch my legs!'];
 
@@ -521,7 +523,11 @@ const state = {
 
   movieMode: false, movieTitle: '',
   mediaKind: 'none',       // 'none' | 'music' | 'video'
+  mediaSubtype: '',        // '' | 'movie' | 'video' | 'short'
   mediaKey: '',
+  manualStandVideoKey: '',
+  lastShortBubbleAt: 0,
+  lastChairBubbleKey: '',
   mediaTitle: '',
   mediaArtist: '',
   danceStyle: 'pop_groove',
@@ -775,7 +781,7 @@ function showMediaAskBubble(rawKey, title) {
             state.movieMode = true;
             if (state.anim === 'dance_music') startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
             showBubble('Got it! Cozy video time~', 'cozy', '🍿', 3000);
-            if (state.autoMovieChair && state.posture === 'floor' && !state.isDragging) sitChair(false, true, 0, PRIO.AUTO);
+            if (state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && !state.isDragging) sitChair(false, true, 0, PRIO.AUTO, state.mediaSubtype === 'movie' ? 'movie' : 'video');
           }
         }
       } catch {}
@@ -876,17 +882,24 @@ function sitTaskbar(silent = false, durationMs = 0, priority = PRIO.AUTO) {
   return true;
 }
 
-function sitChair(silent = false, forMovie = false, durationMs = 15000, priority = PRIO.AUTO) {
+function sitChair(silent = false, forMovie = false, durationMs = 15000, priority = PRIO.AUTO, mode = null) {
   if (state.posture === 'perch') {
-    return startClimbDown(() => sitChair(silent, forMovie, durationMs, Math.max(priority, PRIO.USER)), silent);
+    return startClimbDown(() => sitChair(silent, forMovie, durationMs, Math.max(priority, PRIO.USER), mode), silent);
   }
   if (state.animPriority >= PRIO.TRANS && priority < PRIO.TRANS) return false;
+  const ok = startAnim('sit_chair', forMovie ? 0 : durationMs, priority, priority >= PRIO.USER);
+  if (!ok) return false;
   state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0; state.targetX = null;
   state.posture = 'chair';
+  syncPropsWanted();
   state.winY = floorWinY(); pushWindowPos(true);
-  startAnim('sit_chair', forMovie ? 0 : durationMs, priority, priority >= PRIO.USER);
+  const sitMode = mode || (forMovie ? 'movie' : 'chair');
   setMood(forMovie ? 'cozy' : 'bored', 25000);
-  if (!silent) showBubble(forMovie ? pick(MOVIE_LINES) : pick(CHAIR_LINES), forMovie ? 'cozy' : 'bored', forMovie ? '🍿' : '', 3400);
+  if (!silent) {
+    const lines = sitMode === 'movie' ? MOVIE_LINES : sitMode === 'video' ? VIDEO_WATCH_LINES : sitMode === 'short' ? SHORT_LINES : CHAIR_LINES;
+    const emoji = sitMode === 'movie' ? '🍿' : sitMode === 'video' ? '🎬' : '';
+    showBubble(pick(lines), forMovie ? 'cozy' : 'bored', emoji, 3400);
+  }
   return true;
 }
 
@@ -894,6 +907,7 @@ function standUp(silent = false, priority = PRIO.USER) {
   if (state.posture === 'perch') {
     return startClimbDown(null, silent);
   }
+  if (priority >= PRIO.USER && state.mediaKey) state.manualStandVideoKey = state.mediaKey;
   state.posture = 'floor';
   state.climbTarget = null; state.hopDown = null; state.fallMode = 'none'; state.vy = 0;
   state.winY = floorWinY(); pushWindowPos(true);
@@ -1197,12 +1211,14 @@ async function pollWindows() {
       }
     }
 
-    // Active-window-only movie mode (keep movieMode alive during YouTube/browser videos too so popcorn stays visible!)
-    const active = list.find((w) => w.active && !w.minimized && !w.maximized);
+    // Active-window movie mode (allow maximized players too! Never kick her out of chair while a video/movie plays!)
+    const active = list.find((w) => w.active && !w.minimized);
     const detected = Boolean(active && !EDITOR_RE.test(active.title || '') && MOVIE_RE.test(active.title || ''));
+    const isWatchMedia = state.mediaKind === 'video' && state.mediaSubtype !== 'short';
+    const wantMovieOrVideo = detected || isWatchMedia;
     const wasMovie = state.movieMode;
-    state.movieMode = detected || state.mediaKind === 'video';
-    state.movieTitle = detected ? active.title : (state.mediaKind === 'video' ? state.mediaTitle : '');
+    state.movieMode = wantMovieOrVideo;
+    state.movieTitle = detected ? active.title : (isWatchMedia ? state.mediaTitle : '');
 
     // Privacy-safe browser search/site tracker: NEVER gives unsolicited tips!
     // Stores last search silently for on-demand tips, and occasionally asks "what's on your mind?".
@@ -1239,9 +1255,9 @@ async function pollWindows() {
         }
       }
     }
-    if (detected && !wasMovie && state.autoMovieChair && state.posture === 'floor' && state.animPriority <= PRIO.AUTO && !state.isDragging) {
-      sitChair(false, true, 0, PRIO.AUTO);
-    } else if (!detected && wasMovie && state.posture === 'chair' && state.anim === 'sit_chair') {
+    if (detected && !wasMovie && state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && state.animPriority <= PRIO.AUTO && !state.isDragging) {
+      sitChair(false, true, 0, PRIO.AUTO, 'movie');
+    } else if (!wantMovieOrVideo && wasMovie && state.posture === 'chair' && state.anim === 'sit_chair') {
       standUp(true, PRIO.AUTO);
     }
   } catch {}
@@ -1494,7 +1510,6 @@ async function pollTelemetry() {
           state.lastClickSeq = t.click_seq;
           for (let k = 0; k < Math.min(delta, 4); k++) state.clickTimes.push(now);
           state.clickTimes = state.clickTimes.filter((ts) => now - ts < 2200);
-          glanceAt(1400);
           if (state.clickTimes.length >= 4 && now > state.clickBurstCooldownAt && state.animPriority <= PRIO.AUTO) {
             state.clickTimes = [];
             state.clickBurstCooldownAt = now + 18000;
@@ -1984,7 +1999,9 @@ function pickAutonomousActivity(now) {
     setMood(pick(IDLE_MOODS), 24000 + Math.random() * 18000);
   }
   if (state.movieMode && state.autoMovieChair) {
-    if (state.posture !== 'chair') sitChair(false, true, 0, PRIO.AUTO);
+    if (state.posture !== 'chair' && state.manualStandVideoKey !== state.mediaKey) {
+      sitChair(state.lastChairBubbleKey === state.mediaKey, true, 0, PRIO.AUTO, state.mediaSubtype === 'movie' ? 'movie' : 'video');
+    }
     state.idleNextAt = now + 26000;
     return;
   }
@@ -2029,8 +2046,9 @@ function pickAutonomousActivity(now) {
   const r = Math.random();
   if (state.mediaKind === 'ask' || state.mediaKind === 'video') {
     // Never pull out a random book while watching/asking about a video!
-    if (state.autoMovieChair && state.mediaKind === 'video') sitChair(false, true, 0, PRIO.AUTO);
-    else if (state.posture === 'floor') sitTaskbar(true, 0, PRIO.AUTO);
+    if (state.autoMovieChair && state.mediaKind === 'video' && state.mediaSubtype !== 'short' && state.manualStandVideoKey !== state.mediaKey) {
+      sitChair(state.lastChairBubbleKey === state.mediaKey, true, 0, PRIO.AUTO, state.mediaSubtype === 'movie' ? 'movie' : 'video');
+    } else if (state.posture === 'floor') sitTaskbar(true, 0, PRIO.AUTO);
     state.idleNextAt = now + 22000;
     return;
   }
@@ -2119,8 +2137,11 @@ async function pollMedia() {
     if (!m?.ok) return;
     const prevKind = state.mediaKind;
     const prevKey = state.mediaKey;
+    const prevSubtype = state.mediaSubtype;
     state.mediaKind = m.kind || 'none';
+    state.mediaSubtype = m.mediaSubtype || (m.kind === 'video' ? 'video' : '');
     state.mediaKey = m.mediaKey || '';
+    if (state.mediaKey !== prevKey) state.manualStandVideoKey = '';
     state.mediaTitle = m.title || '';
     state.mediaArtist = m.artist || '';
     if (m.danceStyle) state.danceStyle = m.danceStyle;
@@ -2174,7 +2195,20 @@ async function pollMedia() {
       if (state.anim === 'dance_music' || state.anim === 'read_book') {
         startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
       }
-      if (state.mediaKind === 'video') {
+      if (state.mediaSubtype === 'short') {
+        // Reels / YouTube Shorts / TikTok: NEVER say "Movie time!" or summon a movie chair!
+        if (prevSubtype !== 'short' && state.movieMode && state.posture === 'chair' && state.anim === 'sit_chair') {
+          standUp(true, PRIO.AUTO);
+        }
+        state.movieMode = false;
+        state.videoOfferKey = '';
+        state.videoStartedAt = 0;
+        if (performance.now() - state.lastShortBubbleAt > 90000 && !state.isDragging && !state.chatOpen && state.animPriority <= PRIO.AUTO) {
+          state.lastShortBubbleAt = performance.now();
+          setMood('curious', 8000);
+          showBubble(pick(SHORT_LINES), 'curious', '✨', 2800);
+        }
+      } else {
         const vk = state.mediaKey || state.mediaTitle || '';
         if (!state.askedVideoKeys) state.askedVideoKeys = new Set();
         if (vk && !state.askedVideoKeys.has(vk)) {
@@ -2202,33 +2236,35 @@ async function pollMedia() {
               .finally(() => { state.videoReviewBusy = false; });
           }
         }
-      } else {
-        // If a video just finished after watching >= 25s, give a quick wrap-up reaction once!
-        if (prevKind === 'video' && state.videoOfferKey && state.videoStartedAt && (performance.now() - state.videoStartedAt) >= 25000 && !state.videoReviewBusy) {
-          const prevTitle = state.mediaTitle || '';
-          state.videoReviewBusy = true;
-          void fetch(`${API_BASE}/api/companion/video-auto-review`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phase: 'finished', title: prevTitle })
-          })
-            .then((r) => r.json())
-            .then((d) => {
-              if (d?.ok && d.review) {
-                setMood('happy', 10000);
-                showBubble(d.review, 'happy', '🎬', 5200);
-              }
-            })
-            .catch(() => {})
-            .finally(() => { state.videoReviewBusy = false; });
+        state.movieMode = true;
+        // Keep trying to sit cleanly on her chair whenever a movie/video plays (even if she was busy on tick 1!).
+        const needsChair = state.autoMovieChair && state.posture !== 'chair' && state.manualStandVideoKey !== state.mediaKey;
+        if (needsChair && state.animPriority <= PRIO.AUTO && !state.isDragging && !state.chatOpen && !state.menuOpen) {
+          const alreadyAnnounced = state.lastChairBubbleKey === state.mediaKey;
+          const sat = sitChair(alreadyAnnounced, true, 0, PRIO.AUTO, state.mediaSubtype === 'movie' ? 'movie' : 'video');
+          if (sat) state.lastChairBubbleKey = state.mediaKey;
         }
-        state.videoOfferKey = '';
-        state.videoStartedAt = 0;
       }
-      if ((prevKind !== 'video' || prevKey !== state.mediaKey) && state.autoMovieChair && (state.posture === 'floor' || state.posture === 'taskbar_sit') && state.animPriority <= PRIO.AUTO && !state.isDragging) {
-        sitChair(false, true, 0, PRIO.AUTO);
-      }
-      state.movieMode = true;
     } else {
+      if (prevKind === 'video' && prevSubtype !== 'short' && state.videoOfferKey && state.videoStartedAt && (performance.now() - state.videoStartedAt) >= 25000 && !state.videoReviewBusy) {
+        const prevTitle = state.mediaTitle || '';
+        state.videoReviewBusy = true;
+        void fetch(`${API_BASE}/api/companion/video-auto-review`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phase: 'finished', title: prevTitle })
+        })
+          .then((r) => r.json())
+          .then((d) => {
+            if (d?.ok && d.review) {
+              setMood('happy', 10000);
+              showBubble(d.review, 'happy', '🎬', 5200);
+            }
+          })
+          .catch(() => {})
+          .finally(() => { state.videoReviewBusy = false; });
+      }
+      state.videoOfferKey = '';
+      state.videoStartedAt = 0;
       if (state.anim === 'dance_music') {
         startAnim(restingAnimForPosture(), 0, PRIO.REST, true);
       }
@@ -3810,14 +3846,14 @@ window.__kira = {
     state.posture = 'floor'; startAnim('dance_music', 0, PRIO.USER, true);
     showBubble(pick(STYLE_INTRO_LINES[style] || STYLE_INTRO_LINES.pop_groove), 'happy', '🎶', 3200);
   },
-  testVideo: (title = 'Video') => {
+  testVideo: (title = 'Video', subtype = 'movie') => {
     state.mediaTestOverride = { kind: 'video', energy: 0.65, bpm: 96 };
-    state.mediaKind = 'video'; state.movieMode = true; state.movieTitle = title;
+    state.mediaKind = 'video'; state.mediaSubtype = subtype; state.movieMode = subtype !== 'short'; state.movieTitle = title;
     state.videoSpikeUntil = performance.now() + 2600;
-    sitChair(false, true, 0, PRIO.USER);
+    if (subtype !== 'short') sitChair(false, true, 0, PRIO.USER, subtype);
   },
   stopMediaTest: () => {
-    state.mediaTestOverride = null; state.mediaKind = 'none'; state.movieMode = false;
+    state.mediaTestOverride = null; state.mediaKind = 'none'; state.mediaSubtype = ''; state.movieMode = false;
     startAnim('idle', 0, PRIO.REST, true);
   },
   speakTest: (ms = 2400) => { state.talkUntil = performance.now() + ms; },
