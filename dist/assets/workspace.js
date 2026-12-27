@@ -162,10 +162,12 @@ async function renderChat() {
       </div>
       <div class="ws-panel" style="min-height:0; display:flex; flex-direction:column;">
         <div class="ws-msgs" id="ch-msgs"><div class="ws-empty">Send a message to stream from your selected model with automatic provider fallback.</div></div>
-        <div class="ws-row" style="align-items:flex-end;">
-          <textarea id="ch-input" rows="2" style="flex:1;" placeholder="Ask anything, attach an image, or speak with Push to Talk..."></textarea>
-          <input id="ch-img" type="file" accept="image/*" style="max-width:130px;" title="Attach image for vision model" />
-          <button class="ws-btn ws-btn-primary" id="ch-send" type="button">Send</button>
+        <div class="ws-composer">
+          <textarea id="ch-input" rows="2" placeholder="Ask anything, attach an image, or speak with Push to Talk..."></textarea>
+          <div class="ws-composer-bar">
+            <input id="ch-img" type="file" accept="image/*" style="max-width:220px;" title="Attach image for vision model" />
+            <button class="ws-btn ws-btn-primary" id="ch-send" type="button">Send</button>
+          </div>
         </div>
         <div class="ws-muted" id="ch-trace"></div>
       </div>
@@ -465,7 +467,7 @@ async function renderBrowser() {
 async function renderImageStudio() {
   const [caps, jobs] = await Promise.all([api('/api/workspace/studios/capabilities'), api('/api/workspace/studios/jobs?kind=image')]);
   contentEl.innerHTML = `
-    <div class="ws-grid-2" style="grid-template-columns: 360px 1fr;">
+    <div class="ws-split-studio">
       <div class="ws-panel">
         <h2>Image Generation</h2>
         <select id="im-prov">${(caps.image || []).map((c) => `<option value="${c.provider}">${c.provider} (${c.model})${c.configured ? '' : ' - add key'}</option>`).join('')}</select>
@@ -503,7 +505,7 @@ async function renderImageStudio() {
 async function renderVideoStudio() {
   const [caps, jobs] = await Promise.all([api('/api/workspace/studios/capabilities'), api('/api/workspace/studios/jobs?kind=video')]);
   contentEl.innerHTML = `
-    <div class="ws-grid-2" style="grid-template-columns: 360px 1fr;">
+    <div class="ws-split-studio">
       <div class="ws-panel">
         <h2>Video Generation</h2>
         <div class="ws-muted">Only real API-supported controls are shown per provider.</div>

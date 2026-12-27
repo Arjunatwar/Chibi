@@ -3,7 +3,7 @@ export async function mountStudio3D(root, { api, toast }) {
   const THREE = await import('/assets/three.module.min.js');
 
   root.innerHTML = `
-    <div class="ws-grid-2" style="grid-template-columns: 330px 1fr;">
+    <div class="ws-split-studio">
       <div class="ws-panel">
         <h2>3D Generation</h2>
         <div class="ws-muted" id="s3d-caps">Checking configured 3D providers...</div>
@@ -55,6 +55,11 @@ export async function mountStudio3D(root, { api, toast }) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(wrap.clientWidth || 640, wrap.clientHeight || 440);
   wrap.appendChild(renderer.domElement);
+  const ro = new ResizeObserver(() => {
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    if (w > 40 && h > 40) { camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); }
+  });
+  ro.observe(wrap);
 
   const grid = new THREE.GridHelper(10, 20, 0x2dd4bf, 0x262b33);
   scene.add(grid);
@@ -109,7 +114,7 @@ export async function mountStudio3D(root, { api, toast }) {
   // Clean animation loop disposed when tab changes
   let raf = 0;
   function loop() {
-    if (!document.body.contains(wrap)) { renderer.dispose(); return; }
+    if (!document.body.contains(wrap)) { ro.disconnect(); renderer.dispose(); return; }
     raf = requestAnimationFrame(loop);
     if (activeMesh && !dragging) activeMesh.rotation.y += 0.005;
     renderer.render(scene, camera);
