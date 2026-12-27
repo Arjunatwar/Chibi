@@ -1322,6 +1322,29 @@ function registerCompanionRoutes(app, deps) {
       }
     }
 
+    // 1B. Instant local download progress & remaining check (ZERO Gemini quota burned!)
+    const isDownloadQuery =
+      /\b(download(?:s|ing|ed)?|kitna\s+download|kitna\s+bacha|download\s+(?:status|progress|speed|eta|left|remaining))\b/i.test(text)
+      && !/\b(open|show|go\s+to)\s+downloads?\b/i.test(text)
+      && !/^\s*(?:please\s+|can you\s+)?download\s+(?!status|progress|info|update|speed|eta|left|done|remaining)/i.test(text);
+    const isHowMuchLeftOnly = /\bhow\s+much\s+(?:is\s+)?(?:left|done|remaining|downloaded)\b/i.test(text);
+    if (isDownloadQuery || isHowMuchLeftOnly) {
+      const dl = await getDownloadStatus(true);
+      if (dl.active.length || isDownloadQuery) {
+        const reply = dl.summary;
+        rememberReply(reply);
+        return {
+          ok: true, transcript: text, reply,
+          emotion: dl.active.length ? 'focused' : 'neutral',
+          animation: dl.active.length ? 'nod' : 'idle',
+          bubbleEmoji: dl.active.length ? '⬇️' : '✅',
+          targetX: null, voiceToggle: null,
+          speak: readState().voiceEnabled,
+          actions: [{ tool: 'checkDownloads', args: {}, ok: true, summary: reply }]
+        };
+      }
+    }
+
     // 2. Direct desktop icon shortcuts (fast, deterministic!)
     if (SAVE_ICONS_PATTERN.test(text)) {
       const r = await snapshotDesktopIcons(true);
@@ -1603,6 +1626,7 @@ function registerCompanionRoutes(app, deps) {
       `Current local date & time: ${new Date().toLocaleString()}`,
       openTitles ? `Open windows: ${openTitles}` : '',
       winState.movieMode ? `Windowed video/movie active: ${winState.movieTitle}` : '',
+      (() => { const dlNow = getCachedDownloadSummary(); return dlNow ? `Active downloads: ${dlNow}` : ''; })(),
       memories ? `User facts: ${memories}` : ''
     ].filter(Boolean).join('\n');
 
@@ -2079,6 +2103,371 @@ try {
       }
     };
   }
+
+  // --- Live Download Progress Monitor (Browser + Steam + Downloader Windows, zero URL/path leaks!) ---
+  const { DatabaseSync } = (() => {
+    try { return require('node:sqlite'); } catch { return { DatabaseSync: null }; }
+  })();
+  const dlSpeedMap = new Map();     // id -> { bytes, at, speedBps }
+  const dlPrevActive = new Map();   // id -> last item
+  const dlCompletedQueue = [];      // newly completed announcements (consumed once by stage)
+  let dlCache = { at: 0, deepAt: 0, data: { ok: true, active: [], recent: [], primary: null, summary: 'Nothing is downloading right now.' } };
+  let dlFoldersCache = null;
+  let steamLibsCache = null;
+
+  function formatBytes(b) {
+    const n = Number(b || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 B';
+    if (n >= 1073741824) return `${(n / 1073741824).toFixed(2)} GB`;
+    if (n >= 1048576) return `${(n / 1048576).toFixed(n >= 104857600 ? 0 : 1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${Math.round(n)} B`;
+  }
+  function formatEta(sec) {
+    const s = Math.max(0, Math.round(Number(sec || 0)));
+    if (!Number.isFinite(s) || s <= 0 || s > 86400 * 7) return '';
+    if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+    if (s >= 60) return `${Math.floor(s / 60)}m ${s % 60}s`;
+    return `${s}s`;
+  }
+  function shortDlName(name) {
+    const base = path.basename(String(name || 'file'))
+      .replace(/\.(crdownload|part|opdownload|download|aria2)$/i, '')
+      .trim();
+    return base.length > 38 ? `${base.slice(0, 35)}...` : (base || 'file');
+  }
+  function parseSizeToken(val, unit) {
+    const num = Number(String(val).replace(/,/g, ''));
+    if (!Number.isFinite(num)) return 0;
+    const u = String(unit || '').toUpperCase();
+    if (u.startsWith('G')) return Math.round(num * 1073741824);
+    if (u.startsWith('M')) return Math.round(num * 1048576);
+    if (u.startsWith('K')) return Math.round(num * 1024);
+    return Math.round(num);
+  }
+  function getDownloadDirs() {
+    if (dlFoldersCache) return dlFoldersCache;
+    const dirs = new Set();
+    const home = process.env.USERPROFILE || require('node:os').homedir();
+    if (home) dirs.add(path.join(home, 'Downloads'));
+    try {
+      const out = require('node:child_process').execFileSync(
+        'reg.exe',
+        ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders', '/v', '{374DE290-123F-4565-9164-39C4925E467B}'],
+        { encoding: 'utf8', windowsHide: true, timeout: 2500 }
+      );
+      const m = out.match(/REG_(?:EXPAND_)?SZ\s+(.+)/i);
+      if (m) {
+        const expanded = m[1].trim().replace(/%([^%]+)%/g, (_, k) => process.env[k] || '');
+        if (expanded && fs.existsSync(expanded)) dirs.add(expanded);
+      }
+    } catch {}
+    dlFoldersCache = [...dirs].filter((d) => { try { return fs.existsSync(d); } catch { return false; } });
+    return dlFoldersCache;
+  }
+  function getSteamLibraries(force = false) {
+    if (steamLibsCache && !force) return steamLibsCache;
+    const libs = new Set();
+    try {
+      const out = require('node:child_process').execFileSync(
+        'reg.exe', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'],
+        { encoding: 'utf8', windowsHide: true, timeout: 2500 }
+      );
+      const m = out.match(/REG_SZ\s+(.+)/i);
+      if (m) {
+        const root = m[1].trim().replace(/\//g, '\\');
+        libs.add(root);
+        const vdf = path.join(root, 'steamapps', 'libraryfolders.vdf');
+        if (fs.existsSync(vdf)) {
+          const txt = fs.readFileSync(vdf, 'utf8');
+          for (const pm of txt.matchAll(/"path"\s+"([^"]+)"/g)) {
+            libs.add(pm[1].replace(/\\\\/g, '\\'));
+          }
+        }
+      }
+    } catch {}
+    steamLibsCache = [...libs].filter((d) => { try { return fs.existsSync(path.join(d, 'steamapps')); } catch { return false; } });
+    return steamLibsCache;
+  }
+  function getBrowserHistoryPaths() {
+    const lad = process.env.LOCALAPPDATA || '';
+    if (!lad) return [];
+    const roots = [
+      { source: 'Chrome', dir: path.join(lad, 'Google', 'Chrome', 'User Data') },
+      { source: 'Brave', dir: path.join(lad, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+      { source: 'Edge', dir: path.join(lad, 'Microsoft', 'Edge', 'User Data') }
+    ];
+    const out = [];
+    for (const r of roots) {
+      for (const prof of ['Default', 'Profile 1', 'Profile 2', 'Profile 3']) {
+        const p = path.join(r.dir, prof, 'History');
+        try { if (fs.existsSync(p)) out.push({ source: r.source, file: p }); } catch {}
+      }
+    }
+    return out;
+  }
+  function readBrowserDownloads() {
+    if (!DatabaseSync) return { active: [], recent: [] };
+    const active = [];
+    const recent = [];
+    const dbs = getBrowserHistoryPaths();
+    for (const { source, file } of dbs) {
+      const tmp = path.join(require('node:os').tmpdir(), `chibi_hist_${source}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.db`);
+      try {
+        fs.copyFileSync(file, tmp);
+        const db = new DatabaseSync(tmp, { readOnly: true, readBigInts: true });
+        try {
+          const rows = db.prepare(
+            'SELECT target_path, current_path, received_bytes, total_bytes, state, start_time FROM downloads WHERE state IN (0, 1) ORDER BY start_time DESC LIMIT 8'
+          ).all();
+          for (const row of rows) {
+            const st = Number(row.state);
+            const recv = Number(row.received_bytes || 0n);
+            const total = Number(row.total_bytes || 0n);
+            const startUs = row.start_time ? String(row.start_time) : '0';
+            const rawName = String(row.target_path || row.current_path || '');
+            if (!rawName) continue;
+            const name = shortDlName(rawName);
+            if (st === 0) {
+              active.push({
+                id: `${source.toLowerCase()}:${rawName.toLowerCase()}`,
+                source,
+                name,
+                matchKey: name.toLowerCase(),
+                receivedBytes: Math.max(0, recv),
+                totalBytes: Math.max(0, total),
+                startUs,
+                state: 'downloading'
+              });
+            } else if (st === 1 && recv > 0) {
+              recent.push({
+                id: `${source.toLowerCase()}:${rawName.toLowerCase()}`,
+                source,
+                name,
+                receivedBytes: recv,
+                totalBytes: total > 0 ? total : recv,
+                startUs,
+                state: 'complete'
+              });
+            }
+          }
+        } finally {
+          db.close();
+        }
+      } catch {}
+      finally {
+        try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+      }
+    }
+    recent.sort((a, b) => (a.startUs < b.startUs ? 1 : a.startUs > b.startUs ? -1 : 0));
+    return { active, recent: recent.slice(0, 4) };
+  }
+  function scanPartialFiles() {
+    const out = [];
+    for (const dir of getDownloadDirs()) {
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const e of entries) {
+          if (!e.isFile()) continue;
+          if (!/\.(crdownload|part|opdownload|download|aria2)$/i.test(e.name)) continue;
+          const full = path.join(dir, e.name);
+          const stat = fs.statSync(full);
+          if (Date.now() - stat.mtimeMs > 60 * 60 * 1000) continue;
+          const name = shortDlName(e.name);
+          out.push({
+            id: `file:${full.toLowerCase()}`,
+            source: 'Browser',
+            name,
+            matchKey: name.toLowerCase(),
+            receivedBytes: stat.size,
+            totalBytes: 0,
+            state: 'downloading'
+          });
+        }
+      } catch {}
+    }
+    return out;
+  }
+  function scanSteamDownloads(forceLibs = false) {
+    const out = [];
+    for (const lib of getSteamLibraries(forceLibs)) {
+      const sa = path.join(lib, 'steamapps');
+      try {
+        const files = fs.readdirSync(sa).filter((f) => /^appmanifest_\d+\.acf$/i.test(f));
+        for (const f of files) {
+          const txt = fs.readFileSync(path.join(sa, f), 'utf8');
+          const appId = (txt.match(/"appid"\s+"(\d+)"/i) || [])[1];
+          const name = (txt.match(/"name"\s+"([^"]+)"/i) || [])[1];
+          const flags = Number((txt.match(/"StateFlags"\s+"(\d+)"/i) || [])[1] || 0);
+          const toDl = Number((txt.match(/"BytesToDownload"\s+"(\d+)"/i) || [])[1] || 0);
+          const dled = Number((txt.match(/"BytesDownloaded"\s+"(\d+)"/i) || [])[1] || 0);
+          const activeFlag = Boolean(flags & (1024 | 256 | 128)) && flags !== 4;
+          if (activeFlag && toDl > 0 && dled < toDl) {
+            out.push({
+              id: `steam:${appId || f}`,
+              source: 'Steam',
+              name: shortDlName(name || `Steam App ${appId}`),
+              matchKey: String(name || '').toLowerCase(),
+              receivedBytes: dled,
+              totalBytes: toDl,
+              state: 'downloading'
+            });
+          }
+        }
+      } catch {}
+    }
+    return out;
+  }
+  function scanDownloadWindows() {
+    const out = [];
+    const wins = Array.isArray(windowsCache?.data?.windows) ? windowsCache.data.windows : [];
+    const DL_WIN_RE = /\b(downloading|download(?:er|s)?|copying|moving|qbittorrent|utorrent|bittorrent|internet\s+download\s+manager|free\s+download\s+manager|epic\s+games|swiftget|aria2)\b/i;
+    for (const w of wins) {
+      const title = String(w?.title || '').trim();
+      if (!title || !DL_WIN_RE.test(title)) continue;
+      if (/google\s+chrome|brave|microsoft\s+edge|firefox/i.test(title) && !/downloading|\d+\s*%/i.test(title)) continue;
+      const pctM = title.match(/(\d{1,3}(?:\.\d)?)\s*%/);
+      const fracM = title.match(/([\d.,]+)\s*(GB|MB|KB|B)\s*(?:\/|of)\s*([\d.,]+)\s*(GB|MB|KB|B)/i);
+      const recv = fracM ? parseSizeToken(fracM[1], fracM[2]) : 0;
+      const total = fracM ? parseSizeToken(fracM[3], fracM[4]) : 0;
+      const percent = pctM ? Math.min(100, Math.max(0, Number(pctM[1]))) : (total > 0 ? Math.min(100, Math.round((recv / total) * 100)) : null);
+      if (percent === null && total <= 0) continue;
+      out.push({
+        id: `win:${String(w.proc || 'app').toLowerCase()}:${title.slice(0, 20).toLowerCase()}`,
+        source: String(w.proc || 'App').replace(/\.exe$/i, ''),
+        name: shortDlName(title.replace(/\s*[-|•]\s*(?:google chrome|brave|microsoft edge|firefox).*/i, '').replace(/\d{1,3}(?:\.\d)?\s*%/g, '').trim() || 'Download'),
+        matchKey: '',
+        receivedBytes: recv,
+        totalBytes: total,
+        percentHint: percent,
+        state: 'downloading'
+      });
+    }
+    return out;
+  }
+  function decorateDownload(it, now) {
+    const prev = dlSpeedMap.get(it.id);
+    let speedBps = 0;
+    if (prev && it.receivedBytes >= prev.bytes) {
+      const dt = (now - prev.at) / 1000;
+      if (dt >= 0.5 && dt <= 60) {
+        const inst = (it.receivedBytes - prev.bytes) / dt;
+        speedBps = prev.speedBps > 0 ? (inst * 0.4 + prev.speedBps * 0.6) : inst;
+      } else {
+        speedBps = prev.speedBps || 0;
+      }
+    }
+    dlSpeedMap.set(it.id, { bytes: it.receivedBytes, at: now, speedBps });
+    const remainingBytes = it.totalBytes > 0 ? Math.max(0, it.totalBytes - it.receivedBytes) : null;
+    const percent = it.totalBytes > 0
+      ? Math.min(100, Math.round((it.receivedBytes / it.totalBytes) * 100))
+      : (typeof it.percentHint === 'number' ? Math.round(it.percentHint) : null);
+    const etaSec = (remainingBytes !== null && remainingBytes > 0 && speedBps > 1024)
+      ? Math.round(remainingBytes / speedBps)
+      : null;
+    let text;
+    if (it.totalBytes > 0 && remainingBytes !== null) {
+      const spTxt = speedBps > 1024 ? ` at ${formatBytes(speedBps)}/s` : '';
+      const etaTxt = etaSec ? ` (~${formatEta(etaSec)} left)` : '';
+      text = `${it.name}: ${formatBytes(it.receivedBytes)} done, ${formatBytes(remainingBytes)} left (${percent}%)${spTxt}${etaTxt}`;
+    } else if (percent !== null) {
+      const remPct = Math.max(0, 100 - percent);
+      text = `${it.name}: ${percent}% done, ${remPct}% left`;
+    } else {
+      const spTxt = speedBps > 1024 ? ` at ${formatBytes(speedBps)}/s` : '';
+      text = `${it.name}: ${formatBytes(it.receivedBytes)} downloaded${spTxt} (total size unknown)`;
+    }
+    return {
+      id: it.id,
+      source: it.source,
+      name: it.name,
+      receivedBytes: it.receivedBytes,
+      totalBytes: it.totalBytes,
+      remainingBytes,
+      percent,
+      speedBps: Math.round(speedBps),
+      etaSec,
+      state: 'downloading',
+      text
+    };
+  }
+  function getDownloadStatus(deep = false) {
+    const now = Date.now();
+    if (!deep && now - dlCache.at < 2500) return dlCache.data;
+    const partials = scanPartialFiles();
+    const shouldReadDb = deep || (partials.length > 0 && now - dlCache.deepAt > 5000);
+    const dbRes = shouldReadDb ? readBrowserDownloads() : { active: [], recent: dlCache.data.recent || [] };
+    if (shouldReadDb) dlCache.deepAt = now;
+
+    const byName = new Map();
+    const activeRaw = [];
+    for (const row of dbRes.active) {
+      activeRaw.push(row);
+      byName.set(row.matchKey, row);
+    }
+    for (const pf of partials) {
+      if (byName.has(pf.matchKey)) {
+        const match = byName.get(pf.matchKey);
+        if (pf.receivedBytes > match.receivedBytes) match.receivedBytes = pf.receivedBytes;
+      } else {
+        activeRaw.push(pf);
+      }
+    }
+    for (const st of scanSteamDownloads(deep)) activeRaw.push(st);
+    for (const wn of scanDownloadWindows()) {
+      const dup = activeRaw.some((a) => a.name.toLowerCase() === wn.name.toLowerCase());
+      if (!dup) activeRaw.push(wn);
+    }
+
+    const active = activeRaw.map((it) => decorateDownload(it, now));
+    const currentIds = new Set(active.map((a) => a.id));
+
+    for (const [prevId, prevItem] of dlPrevActive.entries()) {
+      if (!currentIds.has(prevId)) {
+        const bigEnough = prevItem.receivedBytes >= 524288 || prevItem.percent !== null || prevItem.source === 'Steam';
+        if (bigEnough) {
+          const finalBytes = prevItem.totalBytes > 0 ? prevItem.totalBytes : prevItem.receivedBytes;
+          dlCompletedQueue.push({
+            id: prevId,
+            name: prevItem.name,
+            source: prevItem.source,
+            sizeText: finalBytes > 0 ? formatBytes(finalBytes) : '',
+            at: now
+          });
+          while (dlCompletedQueue.length > 5) dlCompletedQueue.shift();
+        }
+        dlSpeedMap.delete(prevId);
+      }
+    }
+    dlPrevActive.clear();
+    for (const a of active) dlPrevActive.set(a.id, a);
+
+    const recent = dbRes.recent || [];
+    let summary;
+    if (active.length === 1) {
+      summary = active[0].text;
+    } else if (active.length > 1) {
+      summary = `${active.length} downloads active — ${active.slice(0, 2).map((a) => a.text).join(' | ')}`;
+    } else if (recent.length) {
+      summary = `No active downloads right now. Last finished: ${recent[0].name} (${formatBytes(recent[0].totalBytes)}).`;
+    } else {
+      summary = 'Nothing is downloading right now.';
+    }
+
+    const data = { ok: true, active, recent, primary: active[0] || null, summary };
+    dlCache = { at: now, deepAt: dlCache.deepAt, data };
+    return data;
+  }
+  function getCachedDownloadSummary() {
+    const a = dlCache.data?.active || [];
+    return a.length ? a.slice(0, 3).map((x) => x.text).join('; ') : '';
+  }
+  app.get('/api/companion/downloads', (req, res) => {
+    const deep = req.query.deep === '1' || req.query.deep === 'true';
+    const data = getDownloadStatus(deep);
+    const completed = dlCompletedQueue.splice(0, dlCompletedQueue.length);
+    res.json({ ...data, completed });
+  });
 
   app.get('/api/companion/media', (_req, res) => {
     res.json(classifyMediaNow());

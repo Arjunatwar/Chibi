@@ -537,6 +537,8 @@ const state = {
   beatCount: 0,
   beatPhase: 0,
   lastMediaPollAt: 0,
+  lastDlPollAt: 0,
+  dlTracker: new Map(),
   lastMediaBubbleKey: '',
   askedMediaKeys: new Set(),
   lastVideoReactAt: 0,
@@ -2117,6 +2119,65 @@ const VIDEO_REACT_LINES = [
   'Nice scene! Watching closely.'
 ];
 
+async function pollDownloads() {
+  if (state.paused || state.isDragging || state.chatOpen || state.menuOpen) return;
+  try {
+    const d = await (await fetch(`${API_BASE}/api/companion/downloads`)).json();
+    if (!d?.ok) return;
+    const now = performance.now();
+    // Celebrate any download that just finished!
+    if (Array.isArray(d.completed) && d.completed.length) {
+      const c = d.completed[d.completed.length - 1];
+      state.dlTracker.delete(c.id);
+      if (state.animPriority <= PRIO.AUTO) {
+        setMood('happy', 10000);
+        const sz = c.sizeText ? ` (${c.sizeText})` : '';
+        showBubble(`Download done! ${c.name}${sz} is ready~`, 'happy', '🎉', 5200);
+        spawnParticles(['🎉', '✨'], 4);
+      }
+      return;
+    }
+    const active = Array.isArray(d.active) ? d.active : [];
+    const alive = new Set(active.map((a) => a.id));
+    for (const id of [...state.dlTracker.keys()]) {
+      if (!alive.has(id)) state.dlTracker.delete(id);
+    }
+    if (!active.length || state.animPriority > PRIO.AUTO) return;
+    const top = active[0];
+    let tr = state.dlTracker.get(top.id);
+    if (!tr) {
+      tr = { startedAt: now, announcedStart: false, milestones: new Set(), lastUpdateAt: 0, lastBytes: top.receivedBytes };
+      state.dlTracker.set(top.id, tr);
+    }
+    const bigEnough = top.receivedBytes >= 1048576 || top.percent !== null || top.source === 'Steam';
+    if (!bigEnough) return;
+    if (!tr.announcedStart) {
+      tr.announcedStart = true;
+      tr.lastUpdateAt = now;
+      tr.lastBytes = top.receivedBytes;
+      if (top.percent !== null) {
+        for (const m of [25, 50, 75]) { if (top.percent >= m) tr.milestones.add(m); }
+      }
+      showBubble(top.text, 'focused', '⬇️', 4800);
+      return;
+    }
+    if (top.percent !== null) {
+      for (const m of [25, 50, 75]) {
+        if (top.percent >= m && !tr.milestones.has(m)) {
+          tr.milestones.add(m);
+          tr.lastUpdateAt = now;
+          showBubble(top.text, 'curious', '⬇️', 4500);
+          return;
+        }
+      }
+    } else if (now - tr.lastUpdateAt > 45000 && top.receivedBytes > tr.lastBytes + 262144) {
+      tr.lastUpdateAt = now;
+      tr.lastBytes = top.receivedBytes;
+      showBubble(top.text, 'curious', '⬇️', 4500);
+    }
+  } catch {}
+}
+
 async function pollMedia() {
   if (state.paused || !state.autoMediaReact) {
     if (!state.autoMediaReact && state.mediaKind !== 'none') {
@@ -2298,6 +2359,7 @@ function animate(nowMs) {
   if (nowMs - state.lastWinPollAt > 300) { state.lastWinPollAt = nowMs; void pollWindows(); }
   if (nowMs - state.lastTelemAt > 70) { state.lastTelemAt = nowMs; void pollTelemetry(); }
   if (nowMs - state.lastMediaPollAt > 180) { state.lastMediaPollAt = nowMs; void pollMedia(); }
+  if (nowMs - state.lastDlPollAt > 3500) { state.lastDlPollAt = nowMs; void pollDownloads(); }
   if (nowMs - state.lastStateSyncAt > 4500) { state.lastStateSyncAt = nowMs; void syncSettings(); }
   state.beatPulse = damp(state.beatPulse, 0, 9.5, dt);
   const liveBpm = clamp(Number(state.mediaAudio?.bpm) || 112, 68, 178);
