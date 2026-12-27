@@ -2785,6 +2785,15 @@ try {
     if (!out.ok) return res.status(400).json(out);
     res.json(out);
   });
+
+  // Mount Chibi AI Workspace backend (Phases 1-8) non-destructively
+  try {
+    const { registerWorkspaceRoutes } = require('./workspace/index.cjs');
+    registerWorkspaceRoutes(app, { ...deps, getWindowsState: (force = false) => getWindowsAndMovieState(force) });
+    console.log('[Workspace] Mounted /api/workspace/* routes');
+  } catch (err) {
+    console.error('[Workspace] Failed to mount workspace routes:', err?.message || err);
+  }
 }
 
 module.exports = { registerCompanionRoutes };

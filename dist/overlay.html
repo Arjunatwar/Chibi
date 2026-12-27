@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chibi Overlay HUD</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: "Segoe UI", system-ui, sans-serif; pointer-events: none; }
+    #hud {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+      background: rgba(18, 20, 24, 0.90); color: #f4f5f7;
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 6px;
+      font-size: 12px; pointer-events: auto; cursor: move;
+      box-shadow: 0 8px 28px rgba(0,0,0,0.35);
+    }
+    #hud .dot { width: 8px; height: 8px; border-radius: 2px; background: #2dd4bf; flex-shrink: 0; }
+    #hud.paused .dot { background: #f59e0b; }
+    #hud .meta { display: flex; flex-direction: column; gap: 2px; max-width: 340px; }
+    #hud .task { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #hud .next { color: #a8b0bc; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #hud button {
+      border: 1px solid rgba(239,68,68,0.55); background: rgba(239,68,68,0.18);
+      color: #fca5a5; padding: 4px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    #hud button:hover { background: rgba(239,68,68,0.35); }
+    .hl-box {
+      position: fixed; border: 2px solid #2dd4bf; background: rgba(45,212,191,0.12);
+      border-radius: 4px; pointer-events: none; transition: all 140ms ease;
+    }
+    .hl-label {
+      position: absolute; top: -24px; left: 0; background: #111318; color: #2dd4bf;
+      border: 1px solid #2dd4bf; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; white-space: nowrap;
+    }
+    .annot {
+      position: fixed; background: rgba(17,19,24,0.92); color: #f4f5f7;
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 4px;
+      padding: 4px 8px; font-size: 12px; max-width: 260px; pointer-events: none;
+    }
+    #layer { position: fixed; inset: 0; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="layer"></div>
+  <div id="hud">
+    <div class="dot"></div>
+    <div class="meta">
+      <div class="task" id="taskText">Chibi Overlay Ready</div>
+      <div class="next" id="nextText">Press Esc anywhere in workspace to stop</div>
+    </div>
+    <button id="stopBtn" type="button">Stop (Esc)</button>
+  </div>
+  <script>
+    const layer = document.getElementById('layer');
+    const hud = document.getElementById('hud');
+    const taskText = document.getElementById('taskText');
+    const nextText = document.getElementById('nextText');
+    const stopBtn = document.getElementById('stopBtn');
+
+    function render(state) {
+      taskText.textContent = state.currentTask || state.status || 'Chibi Overlay Ready';
+      nextText.textContent = state.nextAction ? ('Next: ' + state.nextAction) : (state.paused ? 'Paused' : 'Monitoring active');
+      hud.classList.toggle('paused', Boolean(state.paused));
+      layer.innerHTML = '';
+      for (const h of (state.highlights || [])) {
+        const d = document.createElement('div');
+        d.className = 'hl-box';
+        d.style.left = h.x + 'px';
+        d.style.top = h.y + 'px';
+        d.style.width = h.w + 'px';
+        d.style.height = h.h + 'px';
+        if (h.label) {
+          const lb = document.createElement('div');
+          lb.className = 'hl-label';
+          lb.textContent = h.label;
+          d.appendChild(lb);
+        }
+        layer.appendChild(d);
+      }
+      for (const a of (state.annotations || [])) {
+        const d = document.createElement('div');
+        d.className = 'annot';
+        d.style.left = a.x + 'px';
+        d.style.top = a.y + 'px';
+        d.textContent = a.text;
+        layer.appendChild(d);
+      }
+    }
+
+    stopBtn.addEventListener('click', () => {
+      fetch('/api/workspace/desktop/emergency-stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'Overlay stop clicked' }) });
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') stopBtn.click();
+    });
+
+    const es = new EventSource('/api/workspace/overlay/stream');
+    es.onmessage = (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        if (data && data.state) render(data.state);
+      } catch {}
+    };
+  </script>
+</body>
+</html>
