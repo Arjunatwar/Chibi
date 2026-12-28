@@ -192,7 +192,7 @@
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
-          <a id="workspace-link" href="/workspace.html" target="_blank" rel="noopener" style="text-decoration:none;font-size:12px;font-weight:600;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--ink);background:var(--surface);">AI Workspace</a>
+          <a id="workspace-link" href="/workspace.html" target="_blank" rel="noopener" style="text-decoration:none;font-size:12px;font-weight:600;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--ink);background:var(--surface);">Saved work</a>
           <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light or dark mode">Dark</button>
           <div id="api-pill" class="status-badge warn">Checking...</div>
         </div>
@@ -238,10 +238,17 @@
           </div>
           <div class="row">
             <div>
-              <div class="row-label">Listen for “Chibi”</div>
+              <div class="row-label">Microphone listening</div>
               <div class="row-desc" id="wake-status">Wake detection runs on this PC. Longer questions can use Gemini after wake-up.</div>
             </div>
             <label class="switch"><input id="listenEnabled" type="checkbox" /><span class="slider"></span></label>
+          </div>
+          <div class="row">
+            <div>
+              <div class="row-label">Hands-free Gemini Live</div>
+              <div class="row-desc">Start automatically with Chibi and reconnect after interruptions. Detected speech, including nearby voices, goes to Google without a wake word. Usage limits and charges can apply. Say “wake word mode” or press Esc to leave Live.</div>
+            </div>
+            <label class="switch"><input id="alwaysLive" type="checkbox" /><span class="slider"></span></label>
           </div>
           <div class="row">
             <div>
@@ -259,7 +266,7 @@
           <div class="row"><label for="output">Gemini Live output</label><select id="output"><option value="">Windows default</option></select></div>
           <div class="row"><label for="voice">Spoken reply voice</label><select id="voice"><option value="">Windows default</option></select></div>
           <div class="row"><label for="speed">Speech speed</label><input id="speed" type="range" min="0.7" max="1.6" step="0.1" value="1"></div>
-          <div class="row-desc">Say “Chibi, open Notepad” or “Chibi, open canvas”. Say “start conversation” for 30-second follow-ups. “Start Gemini Live” streams audio to Gemini until you say “Chibi, end Gemini Live” or press Esc. “Voice on” enables spoken replies. “Emergency stop” interrupts active work.</div>
+          <div class="row-desc">Say “Chibi, open Notepad” or “Chibi, open canvas”. Say “start conversation” for 30-second follow-ups. “Start Gemini Live” switches on hands-free mode. Say “add a note”, “research a topic” or “task status” directly. “Voice on” enables spoken replies. “Emergency stop” interrupts active work.</div>
         </section>
         <section class="full">
           <h2>Behavior</h2>
@@ -403,7 +410,7 @@
         return res.json();
       }
 
-      const TOGGLE_IDS = ['voiceEnabled', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'listenEnabled', 'locationEnabled'];
+      const TOGGLE_IDS = ['voiceEnabled', 'alwaysLive', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'listenEnabled', 'locationEnabled'];
 
       async function loadConfig() {
         try {
@@ -501,6 +508,12 @@
       for (const id of TOGGLE_IDS) {
         $(id).addEventListener('change', async () => {
           const val = $(id).checked;
+          if(id==='alwaysLive' && val){
+            $('listenEnabled').checked=$('voiceEnabled').checked=true;
+            await savePatch({listenEnabled:true,alwaysLive:true,voiceEnabled:true});
+            return;
+          }
+          if(id==='listenEnabled' && !val)$('alwaysLive').checked=false;
           if (id === 'locationEnabled' && !val) {
             await api('/api/companion/location/clear', { method: 'POST' });
           }

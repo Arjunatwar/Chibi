@@ -19,6 +19,16 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 
 ---
 
+## Hands-free voice in 1.3
+
+Enable **Hands-free Gemini Live** from Settings or the tray. Chibi connects automatically when she starts and listens for requests without a wake phrase. With Live enabled, detected speech including nearby voices can be transmitted to Google. Usage limits and charges may apply. Say “wake word mode” to disconnect or “stop listening” to release the microphone.
+
+Try “move to the center then wave”, “add a note picnic ideas”, “research laptops under 80000 INR and make a spreadsheet”, or “task status”. The companion calls the underlying services directly and reports completion. Files are saved under Downloads → Chibi. Use Saved work in Settings for optional visual review.
+
+[Voice commands and checkout](docs/VOICE.md) · [Feature coverage and known limitations](docs/WORKSPACE-AUDIT.md)
+
+![Mochi, Chibi’s strawberry bunny character](docs/mochi.png)
+
 ## Key Features
 
 ### Physical 3D Behavior & Animations
@@ -40,12 +50,12 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 - **Fullscreen & game auto-pause:** Detects Direct3D fullscreen, presentation mode, and monitor-filling windows via `SHQueryUserNotificationState` + monitor bounds, hiding Chibi and suspending `requestAnimationFrame` and microphone capture until you exit.
 
 ### AI Brain, Voice & Privacy
-- **Wake word ("Chibi") & youthful voice:** Listens for "Chibi" and replies in quiet speech bubbles by default so she never talks over you uninvited. When you turn voice on, she uses Gemini Live's youthful **Leda** voice (`playbackRate = 1.15`, `pitch = 2`).
+- **Two listening modes** let you switch between hands-free Gemini Live and a local Windows wake phrase. Local follow-ups and confirmation prompts use the same microphone. Confirmations come from the user, never from a model tool call.
 - **Browser curiosity & on-demand tips:** Silently checks active browser window titles only (zero history, extensions, or sensitive queries) to occasionally ask what is on your mind. Suggestions appear strictly when you ask for them.
-- **Clean consumer tray & crisp 100% cap:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. The system tray holds strictly **Chat with Chibi**, **Settings**, and **Quit Chibi**. Scale caps at `100%` so textures never stretch or pixelate.
+- **Clean consumer tray & crisp 100% cap:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. The system tray includes chat, Live and wake-word controls, Settings and Quit. Scale caps at `100%` so textures never stretch or pixelate.
 - **Editorial studio UI & reliability:** Matching studio palette across Setup, Settings, and companion bubbles, with security headers (`nosniff`, `DENY`, `Referrer-Policy`), structured JSON logs, rate limits (`429` + `Retry-After`), and Gemini API timeouts.
 - **Bring your own Gemini key:** On first launch, Chibi waves from the left side of the setup window while asking for your Gemini API key (with a direct link to Google AI Studio) and whether you want her to start with Windows. After setup, she drops onto the taskbar.
-- **Screen vision on demand:** Asking visual questions (for example, where a Search button is or what error appeared) captures a live frame and sends it directly to Gemini using your key.
+- **Screen questions** require permission. Chibi can send the selected frame to Gemini when you ask about the display.
 - **Location consent:** Disabled by default. Asking for local weather prompts once for permission before checking approximate IP location (or you can name any city directly without enabling location).
 - **On-demand typing & Enter press:** Chibi brings out her mini 3D keyboard **only** when you explicitly ask her to type, write something, or press Enter. Background keyboard activity is never tracked, logged, or reacted to.
 - **Event-based cursor reactions:** Reacts to head-pats, rapid clicking, dragging near her, fast swooshes, and mouse shakes rather than staring constantly at your cursor.
@@ -87,7 +97,9 @@ chibi/
 │   ├── setup.html                # First-run setup (live 3D Chibi + API key + autostart)
 │   ├── settings.html             # Consumer Settings window
 │   ├── companion-backend.cjs     # Express routes: Gemini chat, STT wake word, Win32 windows/icons, weather consent
-│   ├── server.cjs                # Bundled Node.js server & Gemini Live WebSocket bridge
+│   ├── server.cjs                # Bundled Node.js host and local WebSocket gateway
+│   ├── voice/                    # Gemini Live, command routing, local confirmation, checkout and background work
+│   ├── workspace/                # Shared desktop, memory, research, media and project services
 │   └── assets/
 │       ├── companion-stage.js    # Three.js renderer, 20-bone FSM, mouth lip-sync, 2D icon carry, corners
 │       ├── companion-stage.css   # Speech bubble, particles, chat box, right-click menu
@@ -113,7 +125,7 @@ chibi/
 
 ### Prerequisites
 - Windows 10 or Windows 11 (x64)
-- Node.js 20+
+- Node.js 24 with built-in SQLite, Windows English speech recognition and Chrome or Edge for browser tasks
 - Rust (`x86_64-pc-windows-gnu` or MSVC) + Tauri v2 CLI (only needed when rebuilding `src-tauri`)
 - Inno Setup 6 (optional, for compiling `installer/chibi_installer.iss`)
 - A Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey)
@@ -140,8 +152,8 @@ chibi/
 ## Privacy & Safety Notes
 - **Local-first:** All configuration, icon position backups, and API keys live on your PC only.
 - **No background typing tracking:** Chibi brings out her keyboard strictly when you explicitly ask her to write, type, or press Enter.
-- **No audio recording:** Real-time WASAPI loopback FFT analysis runs locally in memory for beat/BPM detection only; zero audio is ever recorded, saved, or uploaded.
-- **Explicit consent:** Screen capture runs only when asked visually, location lookup runs only after opting in, and WhatsApp sending asks for confirmation unless Direct Send is enabled in Settings.
+- **Music analysis** uses local WASAPI loopback and FFT. Microphone input is separate. In wake mode, free-form questions can go to Gemini after activation. In Live mode, speech can go to Google without a wake word. A muted speaking voice does not disable the microphone.
+- **Control and consent** include separate screen and approximate location permissions. External messages, changes to files, cart actions and payment requests have explicit confirmation steps. Review the merchant page before confirming a purchase.
 - **Binary helpers excluded:** Large helper executables (`bin/`, compiled `.exe`/`.bin` installers) are excluded from git history and will be packaged cleanly when public releases begin.
 
 ---

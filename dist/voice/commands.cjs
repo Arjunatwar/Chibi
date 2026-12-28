@@ -14,6 +14,9 @@ const poses = { dance:'dance', 'do a dance':'dance', spin:'spin', wave:'wave', j
 const sites = { youtube:'youtube.com', google:'google.com', gmail:'mail.google.com',
   github:'github.com', 'you tube':'youtube.com', 'git hub':'github.com' };
 const ui = {
+  'what is my task status':['agents','status'],'task status':['agents','status'],'check progress':['agents','status'],
+  'what are you doing':['agents','status'],'open latest result':['agents','openResult'],'open my result':['agents','openResult'],
+  'read my notes':['canvas','read'],'read my canvas':['canvas','read'],'download latest image':['image','download'],
   'download spreadsheet':['agents','sheet'], 'download latest spreadsheet':['agents','sheet'],
   'new chat':['chat','new'], 'start a new chat':['chat','new'],
   'save canvas':['canvas','save'], 'save board':['canvas','save'], 'undo canvas':['canvas','undo'],
@@ -32,6 +35,7 @@ const vocabulary = [...new Set([
   ...['open','launch','show'].flatMap(v => [...Object.keys(tabs), ...Object.keys(sites), 'settings','overlay','notepad',
     'calculator','chrome','firefox','edge','file explorer','downloads','paint','spotify','word','excel',
     'visual studio code','discord','whatsapp','steam'].map(k => v + ' ' + k)),
+  'use monitor one','use monitor two','use default screen','open my results','show last result','stay here','stop roaming','start roaming','cancel task','climb down','always live','enable always live','turn off live','wake word mode','go to sleep','stop live','move left','move right','move to the center','get bigger','get smaller',
   'start gemini live','end gemini live','voice on','voice off','speak','be quiet','stop talking','stop listening','start conversation','end conversation',
   'dance to this music','dance to any music','stop dancing','describe my screen','what is on my screen','check the weather','what is the weather','where am I','disable location',
   'yes','allow location','enable location','book movie tickets','use my location','book my show','district','p v r','amazon','flipkart','choose product one',
@@ -51,7 +55,7 @@ function parseCommand(raw) {
   const desktop = (action, args, reply, confirm = false) => ({ type:'desktop', action, args, reply, confirm });
   const tool = (name, args, reply, confirm = false) => ({ type:'tool', name, args, reply, confirm });
   if (/^(?:emergency stop|stop(?: everything| now)?|halt)$/.test(key)) return { type:'stop' };
-  if (/^(?:cancel|never mind|nevermind|no|interrupt)$/.test(key)) return { type:'cancel' };
+  if (/^(?:cancel|cancel (?:my |the )?(?:task|job|work)|never mind|nevermind|no|interrupt)$/.test(key)) return { type:'cancel' };
   if (/^resume (?:control|computer control|automation)$/.test(key)) return { type:'resume' };
   if (/^(?:confirm action|confirm send)$/.test(key)) return { type:'confirm', key };
   if (/^(?:help|what can you do|voice commands)$/.test(key)) return {type:'help'};
@@ -59,20 +63,39 @@ function parseCommand(raw) {
   if (/^(?:open |show )?(?:chibi )?settings$/.test(key)) return {type:'settings'};
   if (/^(?:turn on voice|voice on|speak|unmute|talk to me|voice off|turn off voice|be quiet|mute|stop talking|text only)$/.test(key))
     return {type:'voice', enabled:/^(turn on voice|voice on|speak|unmute|talk to me)$/.test(key)};
-  if (/^(start|end|stop) gemini live$/.test(key)) return {type:'live',enabled:key.startsWith('start'),confirm:key.startsWith('start')};
+  if (/^(?:start|activate|enable|resume|turn on) (?:gemini )?(?:always )?live(?: mode)?$|^(?:always live|go live)$/.test(key))
+    return {type:'live',enabled:true,confirm:true};
+  if (/^(?:(?:end|disable|stop|pause|turn off) (?:gemini )?(?:always )?live(?: mode)?|wake word mode|go to sleep)$/.test(key))
+    return {type:'live',enabled:false};
+  if (/^(?:stay (?:here|there|still)|stop roaming|start roaming|roam around|walk around)$/.test(key))
+    return {type:'roam',enabled:/^(?:start|roam|walk)/.test(key)};
+  if (/^climb (?:down|up|a window)$/.test(key))return {type:'move',where:key==='climb down'?'climb_down':'climb_tab'};
+  const move=key.match(/^(?:move|walk|go|come)(?: to)?(?: the)? (left|right|center|centre|top left|top right|bottom left|bottom right|other monitor|next monitor|monitor [1-9]|across)(?: corner| side)?$/);
+  if(move)return {type:'move',where:move[1].replace('centre','center').replace(' ','_')};
+  if (/^(?:(?:be|get|grow|become) (?:a little )?(?:bigger|smaller|larger)|shrink|grow)$/.test(key))
+    return {type:'scale',delta:/smaller|shrink/.test(key)?-.08:.08};
+  if (/^(?:stop listening|microphone off|turn off the microphone)$/.test(key)) return {type:'microphone'};
   if (/^(start|end|stop) (?:a |the )?(?:continuous )?conversation$/.test(key)) return {type:'conversation', enabled:key.startsWith('start')};
-  if (key === 'stop listening') return {type:'microphone', confirm:true};
   if (/^(?:switch to|use) (?:mochi|classic|original)(?: model)?$/.test(key)) return {type:'character', id:key.includes('mochi')?'mochi':'cutegirl_chibi'};
+  if (/^(?:open|show) (?:my |the )?(?:last |latest )?results?$/.test(key))return workspace('agents','openResult');
+  if (/^(?:switch to|use|select) (?:the )?default screen$/.test(key))return {type:'screenTarget',monitor:-1,confirm:true};
+  const mon=key.match(/^(?:switch to|use|select|share) (?:screen|monitor) (one|two|three|four|[1-9])$/);
+  if(mon)return {type:'screenTarget',monitor:(Number(mon[1])||['','one','two','three','four'].indexOf(mon[1]))-1,confirm:true};
+  const win=key.match(/^(?:select|use|share) (?:the )?(.+?) window$/);
+  if(win)return {type:'screenTarget',title:win[1],confirm:true};
   if (/^(pause|stop|resume) screen sharing$|^(allow|disable) screen capture$/.test(key))
     return {type:'screen', mode:key.split(' ')[0], confirm:/^(allow|resume)/.test(key)};
   if (/^(?:dance (?:with|to) (?:this|the|any|my)(?: music| song| beat)?|stop dancing)$/.test(key)) return {type:'music',enabled:key!=='stop dancing'};
+  if (/^(?:open|launch|start) (?:my |the )?(?:web )?browser$/.test(key))
+    return desktop('url.open',{url:'https://www.google.com/'},'Opening your browser.');
   if (Object.hasOwn(poses,key)) return { type:'pose', animation:poses[key] };
-  if (Object.hasOwn(ui,key)) return workspace(...ui[key]);
+  if (Object.hasOwn(ui,key)) return {...workspace(...ui[key]),confirm:key==='undo canvas'};
   let m;
   for (const [pattern,tab,action] of [
+    [/^(?:take|make) (?:a )?note(?: of| that)?[: ,]+(.+)/i,'canvas','note'],
     [/^(?:ask (?:gemini|workspace)|workspace chat|chat with gemini)[:, ]+(.+)/i,'chat','ask'],
     [/^(?:create|run|start|plan) (?:a )?(?:task|agent)[: ,]+(.+)/i,'agents','run'],
-    [/^(?:generate|create|make|draw) (?:a |an )?(?:image|picture|illustration)(?: of)? (.+)/i,'image','generate'],
+    [/^(?:generate|create|make|draw) (?:me )?(?:a |an )?(?:image|picture|illustration)(?: of)? (.+)/i,'image','generate'],
     [/^(?:generate|create|make) (?:a )?video(?: of)? (.+)/i,'video','generate'],
     [/^(?:generate|create|make) (?:a )?(?:3d|three d) (?:model|asset)(?: of)? (.+)/i,'studio3d','generate'],
     [/^(?:add (?:a )?(?:canvas |text )?note|add to (?:the )?canvas)[: ,]+(.+)/i,'canvas','note'],
@@ -91,7 +114,21 @@ function parseCommand(raw) {
     const summary=/^(?:a |the )?summary of (?:this|our|the) (?:conversation|chat)$/i.test(m[1]);
     return {type:'note',summary,text:summary?'':m[1],confirm:true};
   }
-  if (/^(?:research|search the web and compare) .+/i.test(text)) return {...workspace('agents','run',text),confirm:true};
+  // Only explicitly ordered independent actions are eligible. Never split dictated data,
+  // merchant flows, keypresses, model requests or an action requiring confirmation.
+  if(/^(?:open|launch|show|switch to|move|wave|jump|spin|stand up)\b/i.test(text) && /\bthen\b/i.test(text)){
+    const parts=text.split(/,?\s+(?:and\s+)?then\s+/i);
+    if(parts.length>1 && parts.length<=4){
+      const steps=parts.map(p=>parseCommand(p));
+      const safe=a=>a&&!a.confirm&&(
+        (a.type==='desktop'&&['app.launch','window.focus'].includes(a.action))||
+        ['move','pose','scale'].includes(a.type)||
+        (a.type==='workspace'&&['status','note','remember'].includes(a.action)));
+      if(steps.every(safe))return {type:'sequence',steps};
+    }
+    return {type:'splitRequired'};
+  }
+  if (/^(?:research|(?:make|create|generate) (?:a )?(?:spreadsheet|csv)|search the web and compare) .+/i.test(text)) return {...workspace('agents','run',text),confirm:true};
   if (/^(?:open (?:my )?downloads(?: folder)? and )?(?:organize|sort|clean up) (?:(?:my |the )?downloads(?: folder)?|(?:the )?files|them)(?: into folders)?(?: by (?:file )?type| based on their types)?$/.test(key)) return {type:'organize',confirm:true};
   if ((m=text.match(/^(?:find|highlight|point to|show me where) (?:the )?(.+?)(?: button| option)?(?: in this application(?: and show me where it is)?| on (?:my |the )?screen| is)?$/i)) && !/^find (?:a |me )/i.test(text))
     return {type:'highlight', label:m[1]};
@@ -99,6 +136,7 @@ function parseCommand(raw) {
     return tool(/youtube/i.test(m[1])?'searchYouTube':'searchWeb',{query:m[2], ...(/^open/i.test(text)?{browser:'chrome'}:{})},'Opening the search results.');
   if ((m=text.match(/^(?:open|launch|show|go to|start|bring up|switch to) (?:the |my )?(.+)$/i))) {
     const dest = m[1].toLowerCase().replace(/^(?:chibi |workspace )/,'');
+    if (dest==='workshop')return workspace('chat');
     if (Object.hasOwn(tabs,dest)) return workspace(tabs[dest]);
     if (/^(?:downloads|documents|pictures|desktop)(?: folder)?$/.test(dest)) return tool('openFolder',{folder:dest.split(' ')[0]},'Opening '+dest+'.');
     const host = Object.hasOwn(sites,dest) ? sites[dest] : dest.replace(/ dot /g,'.');

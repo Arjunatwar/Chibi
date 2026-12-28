@@ -27870,6 +27870,8 @@ ${interceptorScript}`);
     }
   });
   wss.on("connection", async (clientWs) => {
+    // Chibi owns its speech session, action authorization and microphone lifecycle.
+    if (companionLive) return companionLive.attach(clientWs);
     console.log("Client WebSocket connected to /live");
     activeLiveClientSockets.add(clientWs);
     clientWs.on("close", () => activeLiveClientSockets.delete(clientWs));
@@ -29360,7 +29362,7 @@ Use the latest user message to decide what to do now. Do not resume old tasks un
     }
   });
   const { registerCompanionRoutes } = require("./companion-backend.cjs");
-  registerCompanionRoutes(app, {
+  const companionLive = registerCompanionRoutes(app, {
     dataDir: DATA_DIR,
     getGeminiApiKey,
     GoogleGenAI: import_genai4.GoogleGenAI,

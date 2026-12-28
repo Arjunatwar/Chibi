@@ -726,6 +726,7 @@ function registerCompanionRoutes(app, deps) {
 
   const defaultState = {
     voiceEnabled: false,
+    alwaysLive: false,
     listenEnabled: false,
     chairX: 0.86,
     scale: 0.72,
@@ -1005,14 +1006,18 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceEnabled', 'alwaysLive', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
     if (Number.isFinite(Number(body.scale))) patch.scale = Math.max(0.48, Math.min(1.00, Number(body.scale)));
     if (['cutegirl_chibi','mochi'].includes(body.characterId)) patch.characterId = body.characterId;
     if (patch.locationEnabled === false) patch.savedLocation=null;
+    if(patch.listenEnabled===false)patch.alwaysLive=false;
+    if(patch.alwaysLive===true && !(patch.listenEnabled??readState().listenEnabled))
+      return res.json({ok:false,error:'Enable microphone listening first.'});
     const updated = writeState(patch);
+    if(patch.alwaysLive===false || patch.setupComplete===false)live.stop();
     if (patch.listenEnabled === false) voice.disable();
     res.json({ ok: true, state: updated });
   });
@@ -2551,6 +2556,13 @@ try {
     log:pushHearLog, wakeLine:()=>pickFresh('wake', WAKE_ONLY_LINES),
     speakerActive:()=>liveAudio.active && Date.now()-liveAudio.updatedAt < 2000
   });
+  const live=require('./voice/live.cjs').createLiveBridge({readState,getGeminiApiKey,GoogleGenAI,voice,
+    enabled:()=>Boolean(workspace),desktop:()=>workspace?.desktop});
+  app.get('/api/companion/live', (req,res)=>{
+    const s=readState();
+    res.set('Cache-Control','no-store').json({ok:true,...live.status(),alwaysLive:s.alwaysLive,localOnly:voice.offlineOnly(),
+      work:voice.work.poll(Number(req.query.after)||0)});
+  });
   app.post('/api/companion/dictate', async(req,res)=>{
     try { res.json({ok:true,text:await voice.dictate(req.body?.audio)}); }
     catch {res.json({ok:false,error:'Unable to transcribe.'});}
@@ -2565,6 +2577,7 @@ try {
     if (!text) return res.status(400).json({ ok: false, error: 'text is required' });
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
     const out = await voice.dispatch(text, history);
+    if(out.awaitingConfirmation||out.live===false||out.privateTurn||out.stopped)live.stop();
     if (!out.ok) return res.status(400).json(out);
     res.json(out);
   });
@@ -2577,6 +2590,7 @@ try {
   } catch (err) {
     console.error('[Workspace] Failed to mount workspace routes:', err?.message || err);
   }
+  return live;
 }
 
 module.exports = { registerCompanionRoutes };

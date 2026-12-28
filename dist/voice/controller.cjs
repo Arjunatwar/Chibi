@@ -5,6 +5,7 @@ const { redactSecrets } = require('../workspace/db.cjs');
 
 function createVoiceController({ readState, writeState, workspace, native, sendMessage, turn, log, wakeLine,
   speakerActive, checkout, setMusic, allowLocation, onReset, getGeminiApiKey, GoogleGenAI, recognizer = createRecognizer(vocabulary) }) {
+  const work=require('./work.cjs').createVoiceWork({workspace});
   let revision = 0, followUntil = 0, conversation = false, pending = null, active = null, cooldown = 0;
   function reset() {
     revision++;active?.abort();checkout?.cancel();onReset?.();
@@ -29,7 +30,7 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
     const desktop = ws?.desktop;
     const a = action;
     if (a.type === 'stop') {
-      reset();
+      reset(); writeState({alwaysLive:false});
       desktop?.emergencyStop('Voice stop');
       return reply('Stopped. Say "Chibi, resume control" to allow desktop actions.', { stopped: true });
     }
@@ -38,6 +39,14 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
       return reply('Cancelled.', { interrupted:true });
     }
     if (a.type === 'resume') { desktop.resume(); return reply('Computer control resumed.'); }
+    if (a.type==='microphone'){
+      writeState({listenEnabled:false,alwaysLive:false});reset();recognizer.dispose();
+      return reply('Microphone off. Turn listening back on in Settings.',{microphoneOff:true,live:false});
+    }
+    if(a.type==='live'&&!a.enabled){
+      writeState({alwaysLive:false});followUntil=0;conversation=false;
+      return reply('Back to wake word mode.',{live:false,followUpSeconds:0});
+    }
     if (a.type === 'help') return reply('Try “open canvas”, “book movie tickets”, “shop for headphones”, “dance to any music”, “enable location” or “emergency stop”.', {followUpSeconds:8});
     if (a.type === 'settings') return reply('Opening settings.', { surface:'settings' });
     if (a.type === 'overlay') return reply(a.visible?'Showing the overlay.':'Hiding the overlay.', { overlay:{ visible:a.visible } });
@@ -46,6 +55,7 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
       return reply(a.enabled?'Spoken replies on.':'Text replies only.', {voiceToggle:a.enabled?'on':'off'});
     }
     if (a.type === 'conversation') {
+      if(!a.enabled&&readState().alwaysLive){writeState({alwaysLive:false});conversation=false;followUntil=0;return reply('Back to wake word mode.',{live:false,followUpSeconds:0});}
       conversation = a.enabled;
       return reply(a.enabled?'Listening. Say “end conversation” to finish.':'Back to wake word mode.',{ followUpSeconds:a.enabled?30:0 });
     }
@@ -59,7 +69,13 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
       writeState({characterId:a.id});
       return reply('Switching character.',{characterId:a.id});
     }
-    if (a.type === 'workspace' && !a.action) return reply('Opening the workspace.',{workspace:a});
+    if(a.type==='roam'){writeState({roamEnabled:a.enabled});return reply(a.enabled?'I’ll roam around.':'I’ll stay here.',{roamEnabled:a.enabled});}
+    if(a.type==='splitRequired')return reply('Please give those steps separately so I can check each one.');
+    if(a.type==='move')return reply('On my way!',{animation:'move_to',moveTo:a.where});
+    if(a.type==='scale'){
+      const scale=Math.min(1,Math.max(.48,(Number(readState().scale)||.72)+a.delta));
+      writeState({scale});return reply('Size changed.',{scale});
+    }
     if (!ws) throw new Error('Workspace is unavailable.');
     if (desktop.getStatus().emergencyStopped) throw new Error('Control is stopped. Say "Chibi, resume control".');
     if (a.type === 'organize' && a.confirm) {
@@ -72,9 +88,34 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
       if(a.summary && !transcript) return reply('There is no recent conversation to summarize.');
       return ask({...a,confirm:false,transcript},a.summary?'Have Gemini summarize this conversation, save a new note and open it in Notepad':'Open a new Notepad file with "'+a.text.slice(0,180)+'"',source,signal);
     }
-    if (a.confirm) return ask({...a,confirm:false},a.type==='live'?'Stream your microphone to Gemini Live':text.slice(0,250),source,signal);
+    if (a.confirm) return ask({...a,confirm:false},a.type==='live'?'Start hands-free Gemini Live now and at startup, sending detected speech to Google':text.slice(0,250),source,signal);
     signal.throwIfAborted();
     switch (a.type) {
+      case 'sequence': {
+        const animations=[];
+        const normalize=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+        for(const step of a.steps){
+          signal.throwIfAborted();
+          if(desktop.getStatus().emergencyStopped)throw new Error('Stopped.');
+          const result=await run(step,source,text,signal,history);
+          if(!result.ok||result.awaitingConfirmation)throw new Error('Stopped at an unverified step.');
+          if(step.type==='desktop'){
+            const needle=normalize(step.args.name||step.args.title);
+            const alias={googlechrome:'chrome',microsoftedge:'msedge',visualstudiocode:'code',fileexplorer:'explorer',microsoftword:'winword'}[needle]||needle;
+            let seen=false;
+            for(let n=0;n<7&&!seen;n++){
+              signal.throwIfAborted();
+              const list=await desktop.listWindows(true);
+              seen=list.ok&&list.windows.some(w=>(step.action!=='window.focus'||w.active)&&
+                (normalize(w.proc).startsWith(alias)||normalize(w.title).includes(needle)));
+              if(!seen)await require('node:timers/promises').setTimeout(300,undefined,{signal});
+            }
+            if(!seen)throw new Error('I could not verify '+(step.args.name||step.args.title)+'. I stopped before the next step.');
+          }
+          if(step.type==='pose'||step.type==='move'||step.type==='scale')animations.push({animation:result.animation,moveTo:result.moveTo,scale:result.scale});
+        }
+        return reply('Okay!',{sequence:animations});
+      }
       case 'screenQuestion': {
         const result=demand(await desktop.analyzeScreen(ws.models,a.question));
         return reply(result.text,{privateTurn:true});
@@ -93,16 +134,36 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
         const note=demand(await desktop.openNote(contents,signal));
         return reply(note.verified?'Opened '+note.file+' in Notepad.':'Saved '+note.file+' in Workspace Notes. I could not verify the Notepad window.');
       }
-      case 'live': return reply(a.enabled?'Connecting to Gemini Live.':'Live audio off.',{live:a.enabled,speak:false});
-      case 'microphone':
-        writeState({ listenEnabled:false }); reset(); recognizer.dispose();
-        return reply('Microphone off. Turn listening back on in Settings.', { microphoneOff:true });
-      case 'workspace': return reply('Opening the workspace.',{workspace:a});
+      case 'live':
+        if(!readState().listenEnabled) return reply('Turn on listening in Settings first.');
+        writeState({alwaysLive:true,voiceEnabled:true});
+        return reply('Connecting to Gemini Live.',{live:true,voiceToggle:'on',speak:false});
+      case 'workspace': {
+        const output=await work.execute(a,signal);
+        return reply(output.reply,output);
+      }
+      case 'screenTarget': {
+        const status=desktop.getStatus();
+        if(!status.screenPermissionGranted||status.sharingPaused)throw new Error('Say “allow screen capture” first.');
+        let monitor=-1,hwnd='';
+        if(a.title){
+          const list=demand(await desktop.listWindows(true));
+          const found=list.windows.filter(w=>w.hwnd&&[w.title,w.proc].some(x=>String(x||'').toLowerCase().includes(a.title)));
+          if(found.length!==1)throw new Error('I need one matching window. Say a more specific title.');
+          hwnd=String(found[0].hwnd);
+        }else{
+          monitor=a.monitor;
+          if(monitor>=0 && monitor>=(await desktop.getMonitors()).length)throw new Error('I could not find that monitor.');
+        }
+        signal.throwIfAborted();
+        desktop.setPermissions({targetWindow:hwnd,targetMonitor:monitor});
+        return reply('Selected '+(hwnd?'the '+a.title+' window':monitor>=0?'monitor '+(monitor+1):'the default screen')+'.');
+      }
       case 'screen': {
         const changes = {allow:{screen:true,sharingPaused:false}, disable:{screen:false}, stop:{screen:false},
           pause:{sharingPaused:true}, resume:{sharingPaused:false}};
         desktop.setPermissions(changes[a.mode]);
-        return reply('Screen permissions updated.',{workspace:{tab:'computer'}});
+        return reply('Screen permissions updated.');
       }
       case 'organize': {
         const r = demand(desktop.applyOrganizeFolder('',true,a.plan));
@@ -131,12 +192,13 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
     }
   }
 
-  async function dispatch(text, history, source = 'chat') {
+  async function dispatch(text, history, source = 'chat', proposed = false) {
     revision++;active?.abort();
     const ctrl = active = new AbortController();
     const ws = workspace();
     const release = ws?.desktop.track?.(ctrl);
     let action = parseCommand(text);
+    if(proposed && action)action={...action,confirm:true};
     const old = pending;
     pending = null;
     try {
@@ -149,7 +211,11 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
       if (priority && checkout?.busy()) checkout.cancel();
       if (!priority && !ws?.desktop.getStatus().emergencyStopped && checkout) {
         const shopping=await checkout.handle(text,source,ctrl.signal);
-        if (shopping) return {...shopping,speak:readState().voiceEnabled};
+        if (shopping) {
+          // Leave the cloud session before discussing checkout or bank credentials.
+          if(readState().alwaysLive)writeState({alwaysLive:false});
+          return {...shopping,speak:readState().voiceEnabled,live:false};
+        }
         if (checkout.busy() && !['stop','cancel','voice','settings','help','live'].includes(action?.type))
           return reply('Choose a label on the merchant page or say cancel to leave checkout.',{privateTurn:true,followUpSeconds:15});
       }
@@ -196,16 +262,19 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
   async function hear(body) {
     const empty = {ok:true,empty:true};
     if (!readState().listenEnabled) return empty;
+    if(pending && pending.expires<Date.now())pending=null;
     const started=revision;
     const follow = Boolean(body.followUpActive && Date.now() <= followUntil);
     if (!follow) conversation = false;
     const loud = Boolean(body.speakerActive || speakerActive());
-    const result = await recognizer.recognize(body.audio,follow);
+    const handsFree=!!(readState().alwaysLive && body.offline && !pending && !checkout?.busy() && !loud);
+    const result = await recognizer.recognize(body.audio,follow||handsFree);
     if (result.mode === 'error') {
       log({status:'recognizer_error'});
       return {...empty,micError:'Windows speech recognition unavailable. Install English speech in Windows Settings.'};
     }
-    const speech = parseSpeech(result,follow,loud);
+    const speech = parseSpeech(result,follow||handsFree,loud);
+    if(handsFree && !follow && !speech?.prefix && (!speech?.fixed || result.confidence<.84 || !parseCommand(speech.command)))return empty;
     if (!speech || !readState().listenEnabled || started!==revision) { log({status:'ignored'}); return {...empty,ignoredNoWake:true}; }
     if(body.speakerEcho && !speech.prefix && !/^(?:cancel|stop|emergency stop|stop talking)$/i.test(speech.command))return empty;
     if (!speech.command) {
@@ -231,6 +300,14 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
     const local=r.confidence>.45?r.text:'';
     return r.mode==='command'?local:transcribe(audio,local);
   }
-  return {dispatch,hear,reset,dictate,disable(){reset();recognizer.dispose();}, busy:()=>Boolean(active || pending || conversation || checkout?.busy())};
+  async function fromLive(text,history,proposed=false) {
+    // A Live model never confirms its own tool requests. Confirmation runs on the local recognizer.
+    if(pending && pending.expires<Date.now())pending=null;
+    if(/^confirm\b/i.test(text)||pending||checkout?.busy())return reply('Use the local confirmation prompt.',{privateTurn:true});
+    const out=await dispatch(text,history,'voice',proposed);
+    if(out.followUpSeconds)followUntil=Date.now()+out.followUpSeconds*1000+1500;
+    return out;
+  }
+  return {dispatch,hear,reset,dictate,fromLive,work,offlineOnly:()=>Boolean((pending&&pending.expires>Date.now())||checkout?.busy()),disable(){reset();recognizer.dispose();}, busy:()=>Boolean(active || (pending&&pending.expires>Date.now()) || conversation || checkout?.busy() || work.busy())};
 }
 module.exports = {createVoiceController};

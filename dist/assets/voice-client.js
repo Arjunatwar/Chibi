@@ -22,6 +22,7 @@ export function encodeWav16k(samples, srcRate) {
 
 // One microphone for wake detection, follow-up turns and optional Gemini Live.
 export function createListener({encode, state, reply, report, live, pcm, warning}) {
+  let transmitting=null;
   let ctx, stream, proc, starting = false, generation = 0, retryAfter = 0;
   const requests = new Set();
   const diag = {phase:'off',clipsSent:0,peakRms:0};
@@ -29,6 +30,7 @@ export function createListener({encode, state, reply, report, live, pcm, warning
   const wanted = () => state.listenEnabled && !state.paused;
   function stop() {
     generation++;
+    if(transmitting){pcm(transmitting,'end');transmitting=null;}
     for (const ctrl of requests) ctrl.abort();
     requests.clear();
     if (proc) { proc.onaudioprocess=null; proc.disconnect(); }
@@ -72,7 +74,7 @@ export function createListener({encode, state, reply, report, live, pcm, warning
         publish('recognizing');
         try {
           const r=await fetch('/api/companion/hear',{method:'POST',headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({audio:encode(audio,ctx.sampleRate),followUpActive:follow || performance.now()<state.followUpUntil,
+            body:JSON.stringify({audio:encode(audio,ctx.sampleRate),offline:Boolean(state.alwaysLive && !live()),followUpActive:follow || performance.now()<state.followUpUntil,
               history:state.history.slice(-8),speakerEcho,speakerActive:Boolean(state.mediaAudio?.active || state.busySpeaking)}),signal:ctrl.signal});
           const data=await r.json();
           if (generation!==session || !wanted()) return;
@@ -88,7 +90,7 @@ export function createListener({encode, state, reply, report, live, pcm, warning
       proc.onaudioprocess=e=>{
         if (!wanted() || session!==generation) return;
         const samples=e.inputBuffer.getChannelData(0);
-        if (live()) pcm(samples);
+
         let sum=0;
         for (const v of samples) sum+=v*v;
         const rms=Math.sqrt(sum/samples.length),now=performance.now();
@@ -103,12 +105,23 @@ export function createListener({encode, state, reply, report, live, pcm, warning
           const loud=Boolean((state.mediaAudio?.active || state.busySpeaking) && !follow);
           if (rms<Math.max(loud?.030:.011,floor*(loud?4.5:3.1))) return;
           frames=before; before=[]; quiet=0;voiced=1;
+          transmitting=live()||null;
         } else {
           frames.push(copy);
           if (rms<Math.max(.006,floor*1.9)) quiet++;
           else { quiet=0;voiced++; }
+          if(transmitting && voiced>=2){
+            if(!frames.sent){
+              frames.sent=true;
+              pcm(transmitting,'start');
+              for(const part of frames)pcm(transmitting,'audio',part);
+            }else pcm(transmitting,'audio',copy);
+          }
           if (quiet>=9 || frames.length>=182) {
-            if (voiced>=2) void submit(frames);
+            if (transmitting){
+              if(frames.sent)pcm(transmitting,'end');
+              transmitting=null;
+            }else if (voiced>=2) void submit(frames);
             frames=[];quiet=voiced=0;
           }
         }

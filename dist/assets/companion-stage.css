@@ -12,6 +12,24 @@ body {
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 
+#kc-live {
+  position:fixed;
+  z-index:4;
+  left:50%;
+  bottom:6px;
+  transform:translateX(-50%);
+  background:rgba(29,33,40,.93);
+  color:#fff;
+  padding:4px 9px;
+  border-radius:5px;
+  box-shadow:0 2px 5px #0002;
+  font-size:11px;
+  font-weight:600;
+  white-space:nowrap;
+  pointer-events:none;
+}
+#kc-live::before {content:"";display:inline-block;background:#ffd27e;width:7px;height:7px;margin-right:6px;border-radius:50%;}
+#kc-live[data-ready=true]::before {background:#64e4c1;}
 #kc-canvas {
   position: fixed;
   inset: 0;

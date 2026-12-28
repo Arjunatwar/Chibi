@@ -1300,10 +1300,11 @@ fn main() {
             }
 
             let chat_item = MenuItem::with_id(app, "chat", "Chat with Chibi", true, None::<&str>)?;
-            let workspace_item = MenuItem::with_id(app, "workspace", "AI Workspace", true, None::<&str>)?;
+            let live_item = MenuItem::with_id(app, "live", "Start hands-free Gemini Live", true, None::<&str>)?;
+            let wake_item = MenuItem::with_id(app, "wake", "Switch to wake word mode", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Chibi", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&chat_item, &workspace_item, &settings_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&chat_item, &live_item, &wake_item, &settings_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -1316,11 +1317,15 @@ fn main() {
                                 let _ = w.eval("window.__kira?.openChat?.()");
                             }
                         }
-                        "workspace" => {
-                            let app = app_handle.clone();
-                            tauri::async_runtime::spawn(async move {
-                                let _ = workspace::open_workspace(app, None).await;
-                            });
+                        "live" | "wake" => {
+                            if let Some(w) = app_handle.get_webview_window("companion") {
+                                let command = if event.id().as_ref() == "live" {
+                                    "window.__kira?.setLiveMode?.(true)"
+                                } else {
+                                    "window.__kira?.setLiveMode?.(false)"
+                                };
+                                let _ = w.eval(command);
+                            }
                         }
                         "settings" => open_settings_window(app_handle),
                         "quit" => {

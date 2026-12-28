@@ -389,7 +389,7 @@ async function loadChibiModel() {
       Object.assign(bonesByName,mochi.bones);
       chibiRoot.add(mochi.root);
       chibiReady = true;
-      showBubble(state.listenEnabled ? 'Hi! Say “Chibi” to wake me.' : 'Hi! Listening is off in Settings.', 'curious', '', 3300);
+      showBubble(state.listenEnabled ? state.alwaysLive?'Hi! I’m ready for voice requests.':'Hi! Say “Chibi” to wake me.' : 'Hi! Listening is off in Settings.', 'curious', '', 3300);
       reportHitRects(true);
       return;
     }
@@ -1277,17 +1277,23 @@ async function pollWindows() {
 }
 
 // --- Turn Handling ---
+const motionTimers=new Set();
+function clearMotions(){
+  for(const id of motionTimers)clearTimeout(id);
+  motionTimers.clear();
+}
 function applyBackendReply(data, sourceTranscript = null) {
   if (data?.empty) return;
   if (!data?.ok) { showBubble(data?.error || 'Could not reach Gemini.', 'sad', '💧', 4800); return; }
   if (data.followUpSeconds !== undefined) state.followUpUntil = data.followUpSeconds > 0 ? performance.now() + data.followUpSeconds * 1000 : 0;
+  if (data.resetHistory)state.history=[];
   if (!data.privateTurn && sourceTranscript) state.history.push({ role: 'user', text: sourceTranscript });
   if (!data.privateTurn) state.history.push({ role: 'model', text: data.reply });
   state.history = state.history.slice(-16);
 
   if (data.voiceToggle) state.voiceEnabled=data.voiceToggle==='on';
-  if (!state.voiceEnabled) window.speechSynthesis?.cancel();
-  void applySurface(data).catch(()=>showBubble('Could not open that window.','sad','',3800));
+  if (!state.voiceEnabled){window.speechSynthesis?.cancel();localSpeech=null;}
+  void applySurface(data).catch(()=>showBubble('Could not complete that action.','sad','',3800));
   speakReply(data);
 
   const em = data.emotion || 'neutral';
@@ -1299,6 +1305,17 @@ function applyBackendReply(data, sourceTranscript = null) {
   if (data.iconMoves && Array.isArray(data.iconMoves) && data.iconMoves.length) {
     startIconPushSequence(data.iconMoves, data.iconWorkArea || null);
     return;
+  }
+  if(data.stopped||data.interrupted||data.sequence||data.animation!=='none')clearMotions();
+  if(data.sequence){
+    data.sequence.forEach((step,index)=>{
+      const timer=setTimeout(()=>{
+        motionTimers.delete(timer);
+        if(step.scale)setScale(step.scale,false);
+        applyBackendAnim(step.animation,null,step.moveTo);
+      },index*3200);
+      motionTimers.add(timer);
+    });
   }
   applyBackendAnim(data.animation, data.targetX, data.moveTo);
 }
@@ -1424,7 +1441,7 @@ function applyBackendAnim(anim, targetNormX, moveTo = null) {
     startAnim('press_enter', 1150, PRIO.USER, true);
     return;
   }
-  if (anim === 'calm_down') { calmDownFromAngry(data.reply || 'Fine, apology accepted!'); return; }
+  if (anim === 'calm_down') { calmDownFromAngry('Fine, apology accepted!'); return; }
   if (anim === 'sit_chair') { sitChair(true, state.movieMode, state.movieMode ? 0 : 15000, PRIO.USER); return; }
   if (anim === 'sit_taskbar') { sitTaskbar(true, 0, PRIO.USER); return; }
   if (anim === 'stand') { standUp(true, PRIO.USER); return; }
@@ -1453,6 +1470,7 @@ async function syncSettings() {
     if (typeof st.autoMovieChair === 'boolean') state.autoMovieChair = st.autoMovieChair;
     if (typeof st.autoMediaReact === 'boolean') state.autoMediaReact = st.autoMediaReact;
     if (typeof st.webSearchSuggest === 'boolean') state.webSearchSuggest = st.webSearchSuggest;
+    state.roamEnabled=st.roamEnabled!==false;
     if (typeof st.autoClimb === 'boolean') state.autoClimb = st.autoClimb;
     if (typeof st.cursorReact === 'boolean') state.cursorReact = st.cursorReact;
     if (typeof st.iconPlay === 'boolean') state.iconPlay = st.iconPlay;
@@ -1468,7 +1486,8 @@ async function syncSettings() {
     state.characterId=st.characterId;
     state.listenEnabled=Boolean(st.listenEnabled && st.setupComplete);
     state.voiceEnabled=Boolean(st.voiceEnabled);
-    if (!state.listenEnabled) stopLive();
+    state.alwaysLive=Boolean(st.alwaysLive);
+    if (!state.listenEnabled || !state.alwaysLive) stopLive();
     if (!state.voiceEnabled) window.speechSynthesis?.cancel();
     void listener.start();
   } catch {}
@@ -1606,48 +1625,79 @@ let lastWarning=0;
 const listener=createListener({
   encode:encodeWav16k,state,reply:applyBackendReply,
   warning:message=>{ if(Date.now()-lastWarning>30000){lastWarning=Date.now();showBubble(message,'sad','',6000);} },
-  report:info=>void post('/api/companion/mic-diag',info).catch(()=>{}),
-  live:()=>liveWs?.readyState===1,
-  pcm:input=>{
+  report:info=>{
+    state.micReady=info.ctxState==='running';
+    if(info.phase==='mic_error'||info.phase==='off')stopLive();
+    void post('/api/companion/mic-diag',{...info,liveReady}).catch(()=>{});
+  },
+  live:()=>liveWs?.readyState===1 && liveReady && !localSpeech && !state.paused ? liveWs : null,
+  pcm:(socket,kind,input)=>{
+    if(socket!==liveWs||socket.readyState!==1||!liveReady)return;
+    if(kind==='start'){
+      const speakerActive=Boolean(state.mediaAudio?.active&&!state.busySpeaking);
+      silenceLive();
+      socket.send(JSON.stringify({start:true,speakerActive}));return;
+    }
+    if(kind==='end'){socket.send('{"end":true}');return;}
     const bytes=new Uint8Array(Int16Array.from(input,x=>clamp(Math.round(x*32767),-32768,32767)).buffer);
-    liveWs.send(JSON.stringify({audio:btoa(String.fromCharCode(...bytes))}));
+    socket.send(JSON.stringify({audio:btoa(String.fromCharCode(...bytes))}));
   }
 });
 
 function speakReply(data) {
-  if (!data.speak || !state.voiceEnabled || !data.reply || data.wakeOnly || liveWs || !window.speechSynthesis) return;
+  if (!data.speak || !state.voiceEnabled || !data.reply || data.wakeOnly || (liveWs&&!data.localReply) || !window.speechSynthesis) return;
   const speech=window.speechSynthesis;
   speech.cancel();
   const u=new SpeechSynthesisUtterance(data.reply);
   const local=speech.getVoices().filter(v=>v.localService);
   u.voice=local.find(v=>v.name===localStorage.getItem('chibi_voice')) || local.find(v=>/^en/i.test(v.lang)) || null;
   u.rate=Number(localStorage.getItem('chibi_speed')) || 1;
+  localSpeech=u;
   u.onstart=()=>{state.busySpeaking=true;};
-  u.onend=u.onerror=()=>{state.busySpeaking=false;};
+  u.onend=u.onerror=()=>{if(localSpeech===u){localSpeech=null;state.busySpeaking=false;}};
   speech.speak(u);
 }
 async function applySurface(data) {
-  if (data.privateTurn) stopLive();
+  if(data.scale)setScale(data.scale,false);
+  if(data.roamEnabled!==undefined){
+    state.roamEnabled=data.roamEnabled;
+    if(!data.roamEnabled){
+      state.targetX=null;state.cornerMove=null;
+      if(state.anim==='walk')startAnim(restingAnimForPosture(),0,PRIO.REST,true);
+    }
+  }
+  if(data.theme)localStorage.setItem('chibi_theme',data.theme);
+  if(data.voiceToggle==='off')silenceLive();
+  if(data.awaitingConfirmation||data.privateTurn||data.resetHistory){
+    retryAt=Date.now()+1600;
+    localOnly=!!data.awaitingConfirmation;
+    stopLive();
+  }
+  if(data.live===false||data.stopped||data.microphoneOff)state.alwaysLive=false;
   if (data.surface==='settings') await invoke('open_settings');
-  if (data.workspace) await invoke('open_workspace',{request:data.workspace});
   if (data.overlay) await invoke('set_overlay',data.overlay);
-  if (data.microphoneOff) {state.listenEnabled=false;listener.stop();stopLive();}
-  if (data.live === true) await startLive();
-  if (data.live === false || data.stopped || data.interrupted) stopLive();
-  if (data.stopped || data.interrupted) {window.speechSynthesis?.cancel(); state.followUpUntil=0;}
+  if (data.microphoneOff) {state.listenEnabled=false;listener.stop();stopLive();paintLive();}
+  if (data.live === true){state.alwaysLive=true;localOnly=false;retryAt=0;void startLive();}
+  if (data.live === false || data.stopped) stopLive();
+  if(data.interrupted)silenceLive();
+  if (data.stopped || data.interrupted) {window.speechSynthesis?.cancel();localSpeech=null; state.followUpUntil=0;}
   if (data.characterId && state.characterId!==data.characterId) location.reload();
 }
 async function emergencyStop() {
+  clearMotions();
   const busy=Boolean(state.busySpeaking || liveWs || performance.now()<state.followUpUntil);
-  window.speechSynthesis?.cancel(); stopLive(); state.followUpUntil=0;
+  window.speechSynthesis?.cancel();localSpeech=null;stopLive();state.followUpUntil=0;
+  if(state.alwaysLive){state.alwaysLive=false;await post('/api/companion/state',{alwaysLive:false});}
   const r=await post('/api/workspace/desktop/emergency-stop',{onlyIfActive:!busy,reason:'Global Escape'}).then(r=>r.json()).catch(()=>null);
   if (r?.emergencyStopped) showBubble('Stopped. Say “Chibi, resume control”.','neutral','',4000);
 }
 function setVoice(enabled) {
   state.voiceEnabled=enabled;
-  if(!enabled) {window.speechSynthesis?.cancel();stopLive();}
+  if(!enabled) {window.speechSynthesis?.cancel();localSpeech=null;silenceLive();}
   void post('/api/companion/state',{voiceEnabled:enabled});
 }
+let liveReady=false,retryAt=0,localOnly=false,localSpeech=null,workSeq=0,workSession='',workPolling=false;
+const liveBadge=document.getElementById('kc-live');
 let liveWs=null,audioCtx=null,voiceAnalyser=null,voiceDataBuf=null,nextPlayTime=0;
 const liveSources=new Set();
 function silenceLive() {
@@ -1655,12 +1705,13 @@ function silenceLive() {
   liveSources.clear(); state.busySpeaking=false; nextPlayTime=audioCtx?.currentTime || 0;
 }
 function stopLive() {
+  liveReady=false;
   if (!liveWs && !audioCtx) return;
   silenceLive();liveWs?.close();liveWs=null;
   audioCtx?.close().catch(()=>{});audioCtx=voiceAnalyser=voiceDataBuf=null;
 }
 async function startLive() {
-  if (!state.listenEnabled || state.paused || liveWs) return;
+  if (!state.listenEnabled || !state.alwaysLive || !state.micReady || state.paused || liveWs || localOnly || localSpeech || Date.now()<retryAt) return;
   try {
     const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/live`);
     liveWs = ws;
@@ -1673,17 +1724,24 @@ async function startLive() {
       voiceDataBuf = new Uint8Array(voiceAnalyser.frequencyBinCount);
     }
     const sink=localStorage.getItem('chibi_output');
-    if (sink && audioCtx.setSinkId) await audioCtx.setSinkId(sink).catch(()=>{});
-    await audioCtx.resume().catch(() => {});
+    if (sink && audioCtx.setSinkId) void audioCtx.setSinkId(sink).catch(()=>{});
+    void audioCtx.resume().catch(() => {});
     nextPlayTime = audioCtx.currentTime;
     ws.onmessage = (ev) => {
       if (liveWs!==ws) return;
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'status' && msg.status === 'connected') showBubble('Voice on! Talking now~ 🎤', 'happy', '🎤', 2800);
-        else if (msg.type === 'error') { showBubble(msg.error || 'Voice hiccuped.', 'sad', '💧', 4000); stopLive(); }
+        if (msg.type === 'status' && msg.status === 'connected'){
+          liveReady=true;retryAt=0;paintLive();
+        }
+        else if (msg.type === 'error') {
+          retryAt=Date.now()+Math.max(2500,msg.retryMs||4000);
+          if(Date.now()-lastWarning>60000){lastWarning=Date.now();showBubble(msg.error||'Live paused.','neutral','',4000);}
+          stopLive();
+        }
+        else if (msg.type==='result') applyBackendReply(msg.data,msg.data?.transcript);
         else if (msg.type === 'transcription' && msg.role === 'model' && msg.text) showBubble(msg.text.slice(0, 120), 'neutral', '🎤', 5200);
-        else if (msg.type === 'audio' && msg.audio && audioCtx) {
+        else if (msg.type === 'audio' && msg.audio && audioCtx && state.voiceEnabled && !localSpeech) {
           state.busySpeaking = true;
           const raw = Uint8Array.from(atob(msg.audio), (c) => c.charCodeAt(0));
           const pcm16 = new Int16Array(raw.buffer, raw.byteOffset, Math.floor(raw.byteLength / 2));
@@ -1700,9 +1758,49 @@ async function startLive() {
         } else if (msg.type === 'interrupted') silenceLive();
       } catch {}
     };
-    ws.onerror=ws.onclose=()=>{if(liveWs===ws)stopLive();};
-  } catch {stopLive();}
+    ws.onerror=ws.onclose=()=>{if(liveWs===ws){retryAt=Math.max(retryAt,Date.now()+3000);stopLive();}};
+  } catch {retryAt=Date.now()+5000;stopLive();}
 }
+function paintLive(){
+  if(!liveBadge)return;
+  liveBadge.hidden=!state.listenEnabled||state.paused||(!state.alwaysLive&&!state.workActive);
+  liveBadge.dataset.ready=String(liveReady);
+  liveBadge.textContent=[state.alwaysLive?(!state.micReady?'Waiting for microphone':localOnly?'Local confirmation':liveReady?'Gemini Live':liveWs?'Connecting':'Local listening'):'',state.workActive?'Working':''].filter(Boolean).join(' · ');
+}
+async function pollVoice(){
+  if(workPolling || state.paused)return;
+  workPolling=true;
+  try{
+    const info=await fetch('/api/companion/live?after='+workSeq,{signal:AbortSignal.timeout(4500)}).then(r=>r.json());
+    if(!info.ok||state.paused)return;
+    state.alwaysLive=Boolean(info.alwaysLive);
+    localOnly=Boolean(info.localOnly);
+    state.workActive=Boolean(info.work?.active?.length);
+    if(localOnly||!state.alwaysLive)stopLive();
+    if(info.work?.session&&workSession!==info.work.session){
+      workSession=info.work.session;
+      workSeq=Number(sessionStorage.getItem('chibi_results_'+workSession))||0;
+    }
+    if(!localOnly && !state.busySpeaking && info.work){
+      if(workSeq>info.work.sequence)workSeq=0;
+      const event=info.work.events.find(e=>e.seq>workSeq);
+      if(event){
+        workSeq=event.seq;
+        sessionStorage.setItem('chibi_results_'+workSession,String(workSeq));
+        applyBackendReply({...event,ok:true,speak:true,localReply:true});
+      }
+    }
+    if(state.alwaysLive&&state.listenEnabled&&!localOnly&&!liveWs&&Date.now()>=retryAt)void startLive();
+  }catch{}finally{paintLive();workPolling=false;}
+}
+async function setLiveMode(enabled){
+  if(enabled&&!state.listenEnabled)return invoke('open_settings');
+  const r=await post('/api/companion/state',{alwaysLive:enabled,...(enabled?{voiceEnabled:true}:{})}).then(r=>r.json());
+  if(!r?.ok)return;
+  retryAt=0;state.alwaysLive=enabled;if(!enabled)stopLive();
+  await syncSettings();void pollVoice();
+}
+window.addEventListener('pagehide',stopLive);
 
 // Keep the native microphone and live stream in sync with pause state.
 // --- Fullscreen / Game Auto-Pause (0% GPU / CPU / Mic!) ---
@@ -1754,8 +1852,7 @@ function openMenu(clientX, clientY) {
     ['💬 Chat', () => openChat()],
     'size',
     [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => setVoice(!state.voiceEnabled)],
-    ['AI Workspace',()=>invoke('open_workspace',{request:null})],
-    [liveWs?'End Gemini Live':'Gemini Live',()=>liveWs?stopLive():state.listenEnabled?startLive():invoke('open_settings')],
+    [state.alwaysLive?'Wake word mode':'Hands-free Gemini Live',()=>setLiveMode(!state.alwaysLive)],
     'hr',
     ['⚙️ Settings', () => invoke('open_settings')],
     ['❌ Quit', () => invoke('quit_app')]
@@ -1932,6 +2029,7 @@ document.addEventListener('pointerdown', (e) => { if (state.menuOpen && !menuEl.
 // --- Autonomous Mood & Life Engine (STRICTLY respects active animations & edges!) ---
 const IDLE_MOODS = ['neutral', 'curious', 'bored', 'sleepy', 'pouty', 'focused', 'playful'];
 function pickAutonomousActivity(now) {
+  if(state.roamEnabled===false)return;
   // NEVER interfere if any non-resting animation, transition, drag, chat, menu, or typing is active!
   if (state.paused || state.isDragging || state.chatOpen || state.menuOpen || state.animPriority > PRIO.REST || state.mediaKind === 'music') {
     state.idleNextAt = now + 8000;
@@ -3796,7 +3894,7 @@ async function restoreIconsNow() {
 
 // --- Toy Control & Verification API ---
 window.__kira = {
-  emergencyStop,
+  emergencyStop, setLiveMode,
   bones: () => Object.keys(bonesByName),
   setJoint: (name, rx = 0, ry = 0, rz = 0) => { toyOverrides[name] = [rx, ry, rz]; },
   pose: (map) => { Object.assign(toyOverrides, map); },
@@ -3907,13 +4005,14 @@ window.__kira = {
     kbVisible: keyboard3D.visible,
     chairVisible: chair3D.visible,
     anchorHwnd: state.anchorHwnd,
-    chibiReady, characterId:state.characterId, listening:state.listenEnabled
+    chibiReady, characterId:state.characterId, listening:state.listenEnabled, liveReady
   })
 };
 
 (async function init() {
   try { const scr = await invoke('get_screen_info'); if (scr && scr.w > 200) state.screen = scr; } catch {}
   await syncSettings();
+  void pollVoice();setInterval(pollVoice,1600);
   state.winX = pickEdgeX('right');
   state.winY = floorWinY();
   pushWindowPos(true); reportHitRects(true);

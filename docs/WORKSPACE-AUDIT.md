@@ -1,8 +1,14 @@
-# Chibi 1.2 workspace audit
+# Chibi 1.3 workspace audit
 
 This is a feature-branch build of the existing Tauri app and bundled Node host. The original 20-bone character and its face texture remain available. [Mochi](mochi.png) uses original Three.js geometry and procedural facial expressions on the same rig. See [voice commands and checkout](VOICE.md) for usage.
 
 The application uses Google Gemini for AI. Windows speech recognition, Windows speech synthesis, local audio analysis and Windows automation handle device functions. These do not require a second cloud AI provider. Older provider data can remain on disk. Chibi filters it out of model selection and execution.
+
+## Hands-free update
+
+The primary workflow is now the companion. The tray controls Gemini Live and wake-word mode. Voice work calls backend services directly. Existing editor screens are retained for optional review under Saved work. A short ordered command can combine verified app launches with movement and notes. Sensitive operations still require a prompt. A Live tool request cannot approve its own actions. The companion accepts one action per spoken turn and sends local jobs to a tracked queue.
+
+A real connection to Gemini Live 1 was tested with synthetic speech. The app produced a wave action and received streamed audio. The isolated browser test checks local silence, one microphone burst, one Live action and no workspace navigation. The backend tests cover duplicate tool responses, cancellation, reconnect backoff, scoped notes and automatic export. Provider uptime and voice recognition in a real room remain variable. See [Google's Live overview](https://aistudio.google.com/docs/live-api), [activity detection](https://aistudio.google.com/docs/live-api/capabilities) and [Live tool calling](https://aistudio.google.com/docs/live-api/tools).
 
 ## Coverage against the 17 sections
 
@@ -11,7 +17,7 @@ The application uses Google Gemini for AI. Windows speech recognition, Windows s
 | 1. Model engine | Gemini catalog, model discovery, streaming, task routes, bounded fallback, model tests, collaboration and key storage. | The Gemini-only instruction supersedes custom provider URLs. Discovery is not proof that an account can run every model. Cloud timeouts and quota errors remain possible. |
 | 2. Computer control | Dedicated desktop service, Win32 input, app and URL launch, window operations, label lookup, confirmed file organization and a Notepad workflow that checks the resulting window title. | Verification is operation-specific. General mouse and keyboard actions cannot establish that an arbitrary application accepted a change. There is no unrestricted project inspector. |
 | 3. Screen context | Permission gating, selected window or monitor, adaptive preview, full-frame comparison, sharing indicator, pause and revocation. Send a frame to Gemini by explicit question. | Continuous preview is local. Sending each changed screen to Gemini automatically is intentionally off. Some protected windows cannot be captured. Multi-monitor hardware tests remain. |
-| 4. Voice | Local wake and commands, bounded follow-ups, push-to-talk, opt-in Gemini Live, device choices, local voice speed, cancellation and microphone recovery. | English Windows speech is required for wake. Microphone accuracy, accents, overlapping music and live streaming require real-room testing. Some controls still require mouse or keyboard. |
+| 4. Voice | Local wake and commands, bounded follow-ups, push-to-talk, opt-in Gemini Live, device choices, local voice speed, cancellation and microphone recovery. | English Windows speech is required for wake. Microphone accuracy, accents and overlapping music need real-room testing. Some controls still require mouse or keyboard. |
 | 5. Overlay | Native transparent, non-focusable, click-through Tauri window. Task events, physical target highlighting, annotations and Esc handling. | Native visual alignment, global Esc and click-through need hands-on testing on more displays. No complete drawing editor. |
 | 6. Canvas | Multiple saved boards, nodes, connections, pan, zoom, resizing, selection, undo, redo, JSON export, AI transformations and studio requests. | Document nodes store content. Arbitrary document import and rich editing of every media type are incomplete. |
 | 7. Images | Gemini image requests, reference image, aspect and size options, job history and local outputs. | No mask editor or complete variation workflow. Requires an eligible Gemini key. Paid generation was not exercised. |
@@ -30,7 +36,7 @@ The application uses Google Gemini for AI. Windows speech recognition, Windows s
 
 * Use the Windows Node 24 runtime with built-in SQLite, the dependencies in package.json, an installed English speech language and Chrome or Edge. Set CHIBI_TEST_BROWSER to msedge to run the browser tests with Edge.
 * Run `node --test tests/*.test.cjs` for the backend and voice suite. The checkout test intercepts requests in an isolated browser context. The studio and research tests use controlled responses to check validation, polling and failure handling without incurring paid generation or checkout costs.
-* With the installed Chibi running on port 47230, run `node tests/live-smoke.cjs`. It checks the ten workspace tabs, settings, overlay rendering and the Mochi animation transition. Its isolated page uses a synthetic media event with microphone capture disabled.
+* With the installed Chibi running on port 47230, run `node tests/live-smoke.cjs`. It checks the ten workspace tabs, settings, overlay rendering and the Mochi animation transition. Isolated pages use a synthetic media event and an in-memory microphone stream. The browser Live transport is intercepted.
 * The live checks used synthesized PCM through the app's hearing endpoint, real Windows Calculator launch, Gemini text and model discovery, weather for a named city and a public-page screenshot. No live merchant order, payment, outbound message or paid media generation was used for validation.
 * Build the Tauri shell in release mode. Run `installer/build.ps1` with the paths to the release binary, a known installed runtime, Inno Setup 6 and a separate output folder. Keep the setup executable with all numbered slices. Staging copies runtime dependencies and the repository distribution, excluding user state.
 * Configure a Gemini API key in Chibi Settings. Billing and feature access are managed by the Google account. The existing key stays in the backend. No key belongs in source control.

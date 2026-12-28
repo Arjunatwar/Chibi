@@ -2,63 +2,62 @@
 // Local rendering and navigation only. No model requests, merchant visits or payments.
 const {chromium}=require('playwright-core');
 const assert=require('node:assert/strict');
-const {createVoiceController}=require('../dist/voice/controller.cjs');
-
-// Exercise the live workspace using a stand-in for the Tauri inbox. Intercept
-// the final click so no real model requests, downloads or changes are made.
-async function checkVoiceControls(browser,base,errors) {
-  const desktop={getStatus:()=>({})};
-  const voice=createVoiceController({readState:()=>({}),workspace:()=>({desktop})});
+// Isolated microphone and Live transport. No real audio or commands leave this page.
+async function checkHandsFree(browser,base,errors){
   const p=await browser.newPage();
+  const messages=[];
+  let connections=0;
   p.on('pageerror',e=>errors.push(e.message.slice(0,100)));
-  try {
+  try{
     await p.addInitScript(()=>{
-      window.__TAURI__={core:{invoke:async name=>{
-        if(name!=='take_workspace_request') return;
-        const request=window.inbox;
-        window.inbox=null;
-        return request;
-      }}};
-      document.addEventListener('click',event=>{
-        if(event.target.id!==window.expected)return;
-        event.stopImmediatePropagation();
-        event.preventDefault();
-        window.clicks++;
-      },true);
+      window.nativeCalls=[];
+      window.__TAURI__={core:{invoke:async(cmd)=>{window.nativeCalls.push(cmd);return null;}}};
+      navigator.mediaDevices.getUserMedia=async()=>{
+        const ctx=new AudioContext({sampleRate:16000});
+        const dest=ctx.createMediaStreamDestination();
+        window.speechSample=async()=>{
+          await ctx.resume();
+          const tone=ctx.createOscillator(),level=ctx.createGain();
+          level.gain.value=.18;tone.connect(level).connect(dest);
+          tone.start();tone.stop(ctx.currentTime+.44);
+        };
+        return dest.stream;
+      };
     });
-    await p.goto(base+'/workspace.html');
-    await p.waitForFunction(()=>typeof window.chibiReadRequest==='function');
-    for(const [phrase,field,button] of [
-      ['ask Gemini explain rainbows','ch-input','ch-send'],
-      ['generate an image of a fern','im-prompt','im-go'],
-      ['generate a video of a river','vd-prompt','vd-go'],
-      ['generate a 3D model of a chair','s3d-prompt','s3d-gen'],
-      ['browse example.org','br-url','br-go'],
-      ['run task write a poem','ag-obj','ag-run'],
-      ['search memories for teal','mm-q','mm-search'],
-      ['preview downloads',null,'cp-org-plan'],
-      ['undo canvas',null,'cv-undo'],
-      ['refresh models',null,'mp-discover']
-    ]) {
-      let result=await voice.dispatch(phrase,[],'voice');
-      if(result.awaitingConfirmation)result=await voice.dispatch('confirm action',[],'voice');
-      assert.ok(result.workspace,phrase);
-      const clicks=await p.evaluate(async({request,button})=>{
-        window.clicks=0;
-        window.expected=button;
-        window.inbox=request;
-        await window.chibiReadRequest();
-        await window.chibiReadRequest();
-        return window.clicks;
-      },{request:result.workspace,button});
-      assert.equal(clicks,1,phrase);
-      if(field)assert.equal(await p.locator('#'+field).inputValue(),result.workspace.value);
-    }
-    console.log('Voice dispatch reached all ten workspace tabs exactly once.');
-  } finally {await p.close();}
+    const state={setupComplete:true,alwaysLive:true,listenEnabled:true,voiceEnabled:false,autoMediaReact:false,roamEnabled:false,characterId:'mochi'};
+    await p.route('**/api/companion/**',r=>r.fulfill({json:{ok:true,state,alwaysLive:true,localOnly:false}}));
+    await p.routeWebSocket('**/live',ws=>{
+      connections++;
+      ws.onMessage(payload=>{
+        const message=JSON.parse(payload);
+        messages.push(Object.keys(message)[0]);
+        if(message.end){
+          ws.send(JSON.stringify({type:'result',data:{reply:'Okay!',ok:true,animation:'wave'}}));
+          ws.send(JSON.stringify({type:'turnComplete'}));
+        }
+      });
+      ws.send(JSON.stringify({type:'status',status:'connected'}));
+    });
+    await p.goto(base+'/companion.html');
+    await p.waitForFunction(()=>window.speechSample&&window.__kira.state().chibiReady&&document.querySelector('#kc-live')?.dataset.ready==='true',null,{timeout:15000});
+    await p.waitForTimeout(500);
+    assert.equal(messages.length,0,'Idle silence should stay local');
+    await p.mouse.click(780,500);
+    await p.evaluate(()=>window.speechSample());
+    await p.waitForFunction(()=>window.__kira.state().anim==='wave',null,{timeout:7500});
+    assert.equal(messages.filter(x=>x==='start').length,1);
+    assert.equal(messages.filter(x=>x==='end').length,1);
+    assert.ok(messages.includes('audio'));
+    assert.equal(connections,1);
+    assert.equal(await p.evaluate(()=>window.nativeCalls.includes('open_workspace')),false);
+    console.log('One local audio burst, one Live action, no workspace window.');
+  }catch(err){
+    console.log('Audio events',messages.join(' '),'animation',await p.evaluate(()=>window.__kira?.state()?.anim));
+    throw err;
+  }finally{await p.close();}
 }
 (async()=>{
-  const browser=await chromium.launch({channel:process.env.CHIBI_TEST_BROWSER||'chrome',headless:true,args:['--enable-unsafe-swiftshader']});
+  const browser=await chromium.launch({channel:process.env.CHIBI_TEST_BROWSER||'chrome',headless:true,args:['--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required']});
   const base='http://127.0.0.1:47230';
   const errors=[];
   try {
@@ -93,7 +92,7 @@ async function checkVoiceControls(browser,base,errors) {
     await p.waitForFunction(()=>window.__kira.state().anim!=='dance_music',null,{timeout:7000});
     console.log('Mochi loaded and entered music animation.');
     await p.close();
-    await checkVoiceControls(browser,base,errors);
+    await checkHandsFree(browser,base,errors);
   } finally {await browser.close();console.log('Browser errors',errors);}
   assert.deepEqual(errors,[]);
 })().catch(e=>{console.error(e.message.slice(0,430));process.exitCode=1;});
