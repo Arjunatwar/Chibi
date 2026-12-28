@@ -12,7 +12,6 @@ const READ_BOOK_PATTERN = /\b(read\s+(?:a\s+)?book|open\s+(?:your\s+)?book|readi
 const STAND_PATTERN = /\b(stand up|get up|come down|come here|walk around|off the chair|khade?\s*ho|utho|neeche\s*aao|chalo)\b/i;
 const VOICE_ON_PATTERN = /\b(speak|talk to me|turn on voice|voice on|unmute|use voice|say it aloud|bol(?:o|na)?|sunao)\b/i;
 const VOICE_OFF_PATTERN = /\b(be quiet|mute|voice off|turn off voice|text only|silent mode|don'?t speak|stop talking|chup raho|quiet mode)\b/i;
-const WAKE_WORD_RE = /\b(?:hey\s+|hi\s+|ok(?:ay)?\s+|suno\s+)?(chibi|chiby|chibby|chibbi|chibie|chivi|chivee|cheebi|cheebee|chibee|shibi|sheebi|chi[\s\-]+bi|chee[\s\-]+bee|tibi|chib)\b[\s,.:!?-]*/i;
 const PLAY_PATTERN = /\b(play around|do a trick|dance|spin|twirl|wave|say hi|jump|stretch|have fun|show off)\b/i;
 const PLAY_ICONS_PATTERN = /\b(play\s+with\s+(?:my\s+|the\s+)?icons|mess\s+with\s+(?:my\s+|the\s+)?icons|move\s+(?:my\s+|the\s+)?icons|shuffle\s+(?:my\s+|the\s+)?icons|nudge\s+(?:an?\s+)?icon|icons?\s+se\s+khel)/i;
 const RESTORE_ICONS_PATTERN = /\b(arrange\s+(?:my\s+|the\s+)?icons(?:\s+back)?|restore\s+(?:my\s+|the\s+)?icons|put\s+(?:my\s+|the\s+)?icons\s+back|reset\s+(?:my\s+|the\s+)?icons|fix\s+(?:my\s+|the\s+)?icons|icons?\s+(?:ko\s+)?wapas\s+rakh|icons?\s+arrange)/i;
@@ -665,22 +664,25 @@ function detectUserMood(text) {
 const _modelCooldown = new Map();
 let _lastGoodModel = null;
 
-async function callCompanionGemini(ai, systemPrompt, userPrompt, tools, imageBase64 = null) {
-  const baseModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
+async function callCompanionGemini(ai, systemPrompt, userPrompt, tools, imageBase64 = null, signal) {
+  const baseModels = require('./workspace/models.cjs').DEFAULT_MODELS.map(m => m.modelId);
   const now = Date.now();
   const ordered = [];
   if (_lastGoodModel && (_modelCooldown.get(_lastGoodModel) || 0) <= now) ordered.push(_lastGoodModel);
   for (const m of baseModels) {
     if (!ordered.includes(m) && (_modelCooldown.get(m) || 0) <= now) ordered.push(m);
   }
-  const models = ordered.length ? ordered : baseModels;
+  if (!ordered.length) return {ok:false,error:'Gemini quota or model cooldown'};
+  const models = ordered;
   let lastErr = null;
   const contents = imageBase64
     ? [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: imageBase64 } }, { text: userPrompt }] }]
     : userPrompt;
   for (const model of models) {
+    signal?.throwIfAborted();
     try {
       const config = {
+        abortSignal: signal ? AbortSignal.any([signal,AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
         systemInstruction: systemPrompt,
         temperature: 0.84,
         maxOutputTokens: /hydrogen|3\.8|3\.5-flash$/.test(model) ? 1536 : 512,
@@ -711,7 +713,7 @@ function registerCompanionRoutes(app, deps) {
     getGeminiApiKey,
     GoogleGenAI,
     Type,
-    executeDesktopTool,
+    executeDesktopTool: rawDesktopTool,
     loadMemories,
     saveMemories,
     answerMathOrFactorial,
@@ -724,7 +726,7 @@ function registerCompanionRoutes(app, deps) {
 
   const defaultState = {
     voiceEnabled: false,
-    listenEnabled: true,
+    listenEnabled: false,
     chairX: 0.86,
     scale: 0.72,
     roamEnabled: true,
@@ -741,7 +743,7 @@ function registerCompanionRoutes(app, deps) {
     savedLocation: null,
     setupComplete: false,
     autoStart: false,
-    characterId: 'cutegirl_chibi'
+    characterId: 'mochi'
   };
   const iconsBackupFile = path.join(companionDir, 'desktop-icons-backup.json');
 
@@ -872,6 +874,7 @@ function registerCompanionRoutes(app, deps) {
   }
 
   function writeState(patch) {
+    if (typeof patch.locationEnabled === 'boolean') locationRevision++;
     const next = { ...readState(), ...(patch || {}) };
     try {
       fs.mkdirSync(companionDir, { recursive: true });
@@ -882,8 +885,51 @@ function registerCompanionRoutes(app, deps) {
 
   let lastDebug = null;
   let micDiag = null;
-  let pendingMessage = null; // { to, text, app, expiresAt }
-  let pendingLocation = null; // { text, expiresAt }
+  let workspace = null;
+  async function executeDesktopTool(name, args, signal) {
+    signal?.throwIfAborted();
+    const status = workspace?.desktop.getStatus();
+    if (!status || status.emergencyStopped) return {ok:false,error:'Computer control is stopped.'};
+    if (['viewScreen','readScreen','locateText','clickText','takeScreenshot'].includes(name)) {
+      if (!status.screenPermissionGranted || status.sharingPaused) return {ok:false,error:'Grant screen capture in Computer Control first.'};
+      if (name === 'viewScreen') {
+        const frame = await workspace.desktop.captureScreen({force:true,maxDim:args.max_dim,quality:args.quality});
+        return frame.ok && frame.imageBase64 ? {ok:true,result:{image_base64:frame.imageBase64}} : {ok:false,error:frame.error || 'Capture paused.'};
+      }
+    }
+    if (name==='openWebsite') {
+      let url;
+      try{url=new URL(args.url);}catch{return {ok:false,error:'Invalid website.'};}
+      if(!/^https?:$/.test(url.protocol)||url.username||url.password||/[&|<>"^%\r\n]/.test(args.url))return {ok:false,error:'Unsupported website address.'};
+    }
+    return rawDesktopTool(name,args,signal);
+  }
+  let locationRevision = 0;
+  const askLocation = ask => ask({type:'location',revision:locationRevision},
+    'Allow approximate IP location for weather and local requests until you disable it');
+  async function currentLocation(signal,refresh=false) {
+    const {locationEnabled,savedLocation:loc}=readState();
+    if (!locationEnabled) return null;
+    if(!refresh && loc && Number.isFinite(loc.lat) && Date.now()-Date.parse(loc.updatedAt)<1800000) return loc;
+    const revision=locationRevision;
+    const next=await resolveApproxLocation();
+    signal?.throwIfAborted();
+    if(!next || revision!==locationRevision || !readState().locationEnabled) return null;
+    writeState({savedLocation:next});
+    return next;
+  }
+  async function allowLocation(revision,signal) {
+    if (revision!==locationRevision) throw new Error('Location setting changed. Ask again.');
+    const loc=await resolveApproxLocation();
+    signal.throwIfAborted();
+    if (revision!==locationRevision || !loc) throw new Error('Location unavailable. Try naming a city.');
+    writeState({locationEnabled:true,savedLocation:loc});
+    const place=[loc.city,loc.country].filter(Boolean).join(', ');
+    const weather=await fetchLiveWeather(loc.lat,loc.lon,place);
+    signal.throwIfAborted();
+    if (revision!==locationRevision) throw new Error('Location settings changed.');
+    return weather ? place + ', ' + weather.tempC + '°C, ' + weather.condition + '.' : 'Approximate location is ' + place + '.';
+  }
   let pendingMediaAsk = null; // { rawKey, title, expiresAt }
   const mediaOverrides = new Map(); // rawKey -> 'video' | 'music'
   const recentReplies = [];
@@ -959,21 +1005,15 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'directTextSend', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceEnabled', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
     if (Number.isFinite(Number(body.scale))) patch.scale = Math.max(0.48, Math.min(1.00, Number(body.scale)));
-    if (typeof body.characterId === 'string' && body.characterId.trim()) patch.characterId = body.characterId.trim();
+    if (['cutegirl_chibi','mochi'].includes(body.characterId)) patch.characterId = body.characterId;
+    if (patch.locationEnabled === false) patch.savedLocation=null;
     const updated = writeState(patch);
-    // Keep runtime WhatsApp permission aligned when user toggles Direct Send in Settings
-    if (typeof patch.directTextSend === 'boolean' && runtime?.settings?.update) {
-      void runtime.settings.update({
-        controllingPowers: {
-          whatsappMessaging: patch.directTextSend ? 'trusted_without_confirm' : 'always_confirm'
-        }
-      }).catch(() => {});
-    }
+    if (patch.listenEnabled === false) voice.disable();
     res.json({ ok: true, state: updated });
   });
 
@@ -1020,9 +1060,10 @@ function registerCompanionRoutes(app, deps) {
     res.json({ ok: true, state: writeState({ locationEnabled: false, savedLocation: null }) });
   });
   app.post('/api/companion/location/detect', async (_req, res) => {
-    const loc = await resolveApproxLocation();
+    if (!readState().locationEnabled) return res.json({ok:false,error:'Enable location in Settings first.'});
+    const loc = await currentLocation(null,true);
     if (!loc) return res.json({ ok: false, error: 'Could not detect location right now.' });
-    res.json({ ok: true, location: loc, state: writeState({ locationEnabled: true, savedLocation: loc }) });
+    res.json({ ok: true, location: loc, state: readState() });
   });
 
   app.get('/api/companion/icons/status', async (_req, res) => {
@@ -1122,7 +1163,7 @@ function registerCompanionRoutes(app, deps) {
     res.status(400).json({ ok: false, error: 'Unsupported window action.' });
   });
 
-  async function performTextSend(to, text, appName = 'WhatsApp') {
+  async function performTextSend(to, text, appName = 'WhatsApp', signal) {
     const cleanTo = String(to || '').trim();
     const cleanText = String(text || '').trim();
     const cleanApp = String(appName || 'WhatsApp').trim() || 'WhatsApp';
@@ -1140,8 +1181,9 @@ function registerCompanionRoutes(app, deps) {
     if (typeof openChat !== 'function' || typeof sendInOpenChat !== 'function') {
       return { ok: false, error: 'Messaging helper is not attached.' };
     }
-    const call = (tool, args) => executeDesktopTool(tool, args);
+    const call = (tool, args) => executeDesktopTool(tool, args, signal);
     const ac = new AbortController();
+    signal?.addEventListener('abort',()=>ac.abort(),{once:true});
     const timer = setTimeout(() => ac.abort(), 32000);
     try {
       const opened = await openChat(call, cleanApp, resolvedName, ac.signal, null);
@@ -1222,8 +1264,8 @@ function registerCompanionRoutes(app, deps) {
     ]
   }];
 
-  async function handleCompanionTurn(text, history) {
-    // 0. Pending location permission consent!
+  async function handleCompanionTurn(text, history, signal, confirmAction) {
+    signal.throwIfAborted();
     // 0A. Pending OR live "video or music?" override handler!
     {
       const isMusicAns = /\b(music|song|songs|gaana|gana|track|album|beat|dance|nach|listen|listening|audio)\b/i.test(text) && !/\b(not music|no music|not a song|video)\b/i.test(text);
@@ -1249,75 +1291,6 @@ function registerCompanionRoutes(app, deps) {
           bubbleEmoji: choice === 'music' ? '🎶' : '🍿', targetX: null,
           voiceToggle: null, speak: readState().voiceEnabled,
           actions: [{ tool: 'mediaChoice', args: { choice, rawKey }, ok: true, summary: reply }]
-        };
-      }
-    }
-
-    // 0B. Pending location permission prompt!
-    if (pendingLocation) {
-      if (Date.now() > pendingLocation.expiresAt) {
-        pendingLocation = null;
-      } else if (CONFIRM_NO_RE.test(text)) {
-        pendingLocation = null;
-        const reply = pickFresh('loc_deny', LOC_DENY_LINES); rememberReply(reply);
-        return {
-          ok: true, transcript: text, reply,
-          emotion: 'neutral', animation: 'nod', bubbleEmoji: '👌', targetX: null,
-          voiceToggle: null, speak: readState().voiceEnabled, actions: []
-        };
-      } else if (CONFIRM_YES_RE.test(text)) {
-        const origText = pendingLocation.text;
-        pendingLocation = null;
-        const loc = await resolveApproxLocation();
-        if (!loc) {
-          return {
-            ok: true, transcript: text, reply: 'Could not detect your location right now — name a city instead!',
-            emotion: 'sad', animation: 'sad_pout', bubbleEmoji: '💧', targetX: null,
-            voiceToggle: null, speak: readState().voiceEnabled, actions: []
-          };
-        }
-        writeState({ locationEnabled: true, savedLocation: loc });
-        const weather = await fetchLiveWeather(loc.lat, loc.lon, [loc.city, loc.country].filter(Boolean).join(', '));
-        const reply = weather
-          ? `In ${weather.place}: ${weather.tempC}°C (${weather.condition}, feels like ${weather.feelsLikeC}°C).`
-          : `Got your location: ${[loc.city, loc.region, loc.country].filter(Boolean).join(', ')}!`;
-        rememberReply(reply);
-        return {
-          ok: true, transcript: origText, reply,
-          emotion: 'happy', animation: 'typing', bubbleEmoji: '🌤️', targetX: null,
-          voiceToggle: null, speak: readState().voiceEnabled,
-          actions: [{ tool: 'getWeatherAndLocation', args: {}, ok: true, summary: reply }]
-        };
-      }
-    }
-
-    // 1. Pending WhatsApp message confirmation gate!
-    if (pendingMessage) {
-      if (Date.now() > pendingMessage.expiresAt) {
-        pendingMessage = null;
-      } else if (CONFIRM_NO_RE.test(text)) {
-        pendingMessage = null;
-        const reply = pickFresh('cancel', CANCEL_LINES); rememberReply(reply);
-        return {
-          ok: true, transcript: text, reply,
-          emotion: 'neutral', animation: 'none', bubbleEmoji: '👌', targetX: null,
-          voiceToggle: null, speak: readState().voiceEnabled, actions: []
-        };
-      } else if (CONFIRM_YES_RE.test(text)) {
-        const msg = pendingMessage;
-        pendingMessage = null;
-        const sent = await performTextSend(msg.to, msg.text, msg.app);
-        return {
-          ok: true,
-          transcript: text,
-          reply: sent.ok ? `Sent "${msg.text}" to ${sent.chat} on ${sent.app}!` : `Couldn't send: ${sent.error}`,
-          emotion: sent.ok ? 'happy' : 'sad',
-          animation: sent.ok ? 'typing' : 'sad_pout',
-          bubbleEmoji: sent.ok ? '💌' : '💧',
-          targetX: null,
-          voiceToggle: null,
-          speak: readState().voiceEnabled,
-          actions: [{ tool: 'sendTextMessage', args: msg, ok: sent.ok, summary: sent.error || 'sent' }]
         };
       }
     }
@@ -1379,7 +1352,13 @@ function registerCompanionRoutes(app, deps) {
       };
     }
     // 2.5 Weather / location consent check (ask BEFORE looking up user's IP location!)
-    if (LOCATION_WEATHER_RE.test(text)) {
+    if (/^(?:forget|disable|clear|stop using) (?:my )?location[.!]?$/i.test(text)) {
+      writeState({locationEnabled:false,savedLocation:null});
+      return {ok:true,reply:'Location off. Saved location cleared.',speak:readState().voiceEnabled};
+    }
+    const locationRequest=/^(?:allow location|use my location|enable location)[.!]?$/i.test(text);
+    if (locationRequest && !readState().locationEnabled) return askLocation(confirmAction);
+    if (locationRequest || LOCATION_WEATHER_RE.test(text)) {
       const cityMatch = EXPLICIT_CITY_RE.exec(text);
       const explicitCity = cityMatch ? cityMatch[1].replace(/\b(today|now|tomorrow|right now|please)\b/gi, '').trim() : '';
       if (explicitCity) {
@@ -1397,20 +1376,9 @@ function registerCompanionRoutes(app, deps) {
           }
         }
       } else if (!readState().locationEnabled) {
-        pendingLocation = { text, expiresAt: Date.now() + 90000 };
-        const reply = 'Can I check your approximate location for weather & local info? Say yes or no~';
-        rememberReply(reply);
-        return {
-          ok: true, transcript: text, reply,
-          emotion: 'curious', animation: 'nod', bubbleEmoji: '📍', targetX: null,
-          voiceToggle: null, speak: readState().voiceEnabled, followUpSeconds: 15, actions: []
-        };
+        return askLocation(confirmAction);
       } else {
-        let loc = readState().savedLocation;
-        if (!loc || !Number.isFinite(loc.lat)) {
-          loc = await resolveApproxLocation();
-          if (loc) writeState({ savedLocation: loc });
-        }
+        const loc=await currentLocation(signal);
         if (loc) {
           const w = await fetchLiveWeather(loc.lat, loc.lon, [loc.city, loc.country].filter(Boolean).join(', '));
           if (w) {
@@ -1426,6 +1394,7 @@ function registerCompanionRoutes(app, deps) {
       }
     }
 
+    if(LOCATION_WEATHER_RE.test(text))return {ok:true,reply:'I could not get current weather. Try naming a city.',speak:readState().voiceEnabled};
     // 00. Cute apology / calm-down handler!
     if (/^\s*(?:i'?m\s+)?(?:so\s+)?(?:sorry|my\s+bad|forgive\s+me|calm\s+down|chill|don'?t\s+be\s+mad|maaf\s*(?:kar\s*do|karo)?)\b/i.test(text)) {
       const reply = pickFresh('forgive', [
@@ -1456,16 +1425,7 @@ function registerCompanionRoutes(app, deps) {
         bubbleEmoji: '🎲', targetX: null, voiceToggle: null, speak: readState().voiceEnabled, actions: []
       };
     }
-    if (PRESS_ENTER_PATTERN.test(text)) {
-      const r = await executeDesktopTool('pressKey', { key: 'enter' });
-      return {
-        ok: true, transcript: text,
-        reply: r?.ok ? 'Boop! Pressed Enter for you~' : `Couldn't press Enter: ${r?.error || 'failed'}`,
-        emotion: r?.ok ? 'happy' : 'sad', animation: 'press_enter',
-        bubbleEmoji: r?.ok ? '↵' : '💧', targetX: null, voiceToggle: null, speak: readState().voiceEnabled,
-        actions: [{ tool: 'pressKey', args: { key: 'enter' }, ok: r?.ok !== false, summary: r?.error || 'pressed' }]
-      };
-    }
+    if (PRESS_ENTER_PATTERN.test(text)) return confirmAction({ type:'tool', name:'pressKey', args:{key:'enter'}, reply:'Pressed Enter.' },'Press Enter in the focused window');
     if (READ_ON_TAB_PATTERN.test(text)) {
       return {
         ok: true, transcript: text,
@@ -1535,6 +1495,7 @@ function registerCompanionRoutes(app, deps) {
 
     const isVideoReview = VIDEO_REVIEW_RE.test(text);
     const isPersonInfo = PERSON_INFO_RE.test(text);
+    if ((isVideoReview || isPersonInfo || SCREEN_VISUAL_RE.test(text)) && (!workspace?.desktop.getStatus().screenPermissionGranted || workspace.desktop.getStatus().sharingPaused)) return {ok:false,error:'Please allow screen capture in Computer Control.'};
     if (isVideoReview || isPersonInfo) {
       const apiKeyNow = getGeminiApiKey();
       if (!apiKeyNow) return { ok: false, error: 'Add a Gemini API key in Settings first!' };
@@ -1548,7 +1509,7 @@ function registerCompanionRoutes(app, deps) {
       const askPrompt = isPersonInfo
         ? `${titleHint} User asked: "${text}". Look at the screenshot carefully. Identify who appears on screen ONLY if clearly recognizable or named in the visible title/text; otherwise honestly say you are not certain and ask if they want to tell you their name or show a clearer title. Keep it playful, concise (1-2 short sentences, no markdown).`
         : `${titleHint} User asked: "${text}". Look at the screenshot and give a natural, quick, honest 1-2 sentence review/reaction to the ongoing video, then ask briefly if they want to know about someone in it! No markdown or asterisks.`;
-      const rV = await callCompanionGemini(aiV, 'You are Chibi, a cute, lively youthful feminine 3D desktop companion. Give concise, natural one-to-two-sentence bubble replies with zero markdown.', askPrompt, null, shotB64);
+      const rV = await callCompanionGemini(aiV, 'You are Chibi, a cute, lively youthful feminine 3D desktop companion. Give concise, natural one-to-two-sentence bubble replies with zero markdown.', askPrompt, null, shotB64, signal);
       const replyText = rV.ok ? String(rV.response?.text || '').replace(/[*_"`]/g, '').trim() : '';
       if (replyText) {
         rememberReply(replyText);
@@ -1593,13 +1554,11 @@ function registerCompanionRoutes(app, deps) {
       return { ok: false, error: 'Add a Gemini API key in Settings first!' };
     }
 
-    const winState = await getWindowsAndMovieState().catch(() => ({ windows: [], movieMode: false }));
-    const openTitles = (winState.windows || []).slice(0, 10).map((w) => w.title).filter(Boolean).join('; ');
-    const memories = (await loadMemories().catch(() => []))
-      .filter((m) => !/myraa|protocol 1|contract law/i.test(String(m?.text || '')))
-      .slice(-8)
-      .map((m) => m.text)
-      .join('; ');
+    const { wrapUntrustedContent }=require('./workspace/browser-overlay.cjs');
+    const winState = workspace?.desktop.getStatus().screenPermissionGranted && !workspace.desktop.getStatus().sharingPaused
+      ? await getWindowsAndMovieState().catch(()=>({windows:[],movieMode:false})) : {windows:[],movieMode:false};
+    const openTitles = (winState.windows || []).slice(0,10).map(w=>w.title).filter(Boolean).join('; ');
+    const memories=workspace?.memory.retrieveRelevant(text,{scope:'global',limit:5}).map(m=>m.content).join('; ') || '';
 
     const bodyInfo = lastDebug && typeof lastDebug === 'object' ? lastDebug : null;
     const savedIconsCount = readIconsBackup()?.icons?.length || 0;
@@ -1624,10 +1583,10 @@ function registerCompanionRoutes(app, deps) {
       bodyInfo ? `YOUR CURRENT BODY STATE: posture=${bodyInfo.posture || 'floor'}, animation=${bodyInfo.anim || 'idle'}, mood=${bodyInfo.mood || 'neutral'}, screenSide=${bodyInfo.screenSide || 'right edge'}, monitor=${bodyInfo.monitorIndex || 1}/${bodyInfo.monitorCount || 1}, scale=${Math.round((bodyInfo.scale || 0.72) * 100)}%.` : '',
       savedIconsCount ? `Saved original desktop icon positions: ${savedIconsCount} icons backed up.` : '',
       `Current local date & time: ${new Date().toLocaleString()}`,
-      openTitles ? `Open windows: ${openTitles}` : '',
+      openTitles ? wrapUntrustedContent('window titles',openTitles) : '',
       winState.movieMode ? `Windowed video/movie active: ${winState.movieTitle}` : '',
       (() => { const dlNow = getCachedDownloadSummary(); return dlNow ? `Active downloads: ${dlNow}` : ''; })(),
-      memories ? `User facts: ${memories}` : ''
+      memories ? wrapUntrustedContent('saved facts',memories) : ''
     ].filter(Boolean).join('\n');
 
     const ai = new GoogleGenAI({ apiKey });
@@ -1653,7 +1612,9 @@ function registerCompanionRoutes(app, deps) {
       } catch {}
     }
 
-    const first = await callCompanionGemini(ai, systemPrompt, contextText, companionTools, liveShotBase64);
+    signal.throwIfAborted();
+    const first = await callCompanionGemini(ai, systemPrompt, contextText, companionTools, liveShotBase64, signal);
+    signal.throwIfAborted();
     if (!first.ok) {
       const rateLimited = /429|quota|RESOURCE_EXHAUSTED/i.test(String(first.error || ''));
       const errReply = moodHint?.emotion === 'sad'
@@ -1676,7 +1637,10 @@ function registerCompanionRoutes(app, deps) {
       const toolSummaries = [];
       let capturedForFollowup = liveShotBase64;
       for (const fc of fcs.slice(0, 4)) {
+        signal.throwIfAborted();
+        if (workspace?.desktop.getStatus().emergencyStopped) return {ok:false,error:'Control is stopped.'};
         const name = String(fc.name || '');
+        if (!companionTools[0].functionDeclarations.some(t => t.name === name)) continue;
         const args = fc.args || {};
         let out;
         if (name === 'viewScreen') {
@@ -1695,40 +1659,19 @@ function registerCompanionRoutes(app, deps) {
             const w = coords ? await fetchLiveWeather(coords.lat, coords.lon, [coords.city, coords.country].filter(Boolean).join(', ')) : null;
             out = w ? { ok: true, ...w } : { ok: false, error: `Could not find weather for ${city}.` };
           } else if (!readState().locationEnabled) {
-            pendingLocation = { text, expiresAt: Date.now() + 90000 };
-            const ask = 'Can I use your approximate location for weather & local info? Say yes or no~';
-            rememberReply(ask);
-            return {
-              ok: true, transcript: text, reply: ask,
-              emotion: 'curious', animation: 'nod', bubbleEmoji: '📍', targetX: null,
-              voiceToggle, speak: readState().voiceEnabled, followUpSeconds: 15, actions: []
-            };
+            return askLocation(confirmAction);
           } else {
-            let loc = readState().savedLocation;
-            if (!loc || !Number.isFinite(loc.lat)) { loc = await resolveApproxLocation(); if (loc) writeState({ savedLocation: loc }); }
+            const loc=await currentLocation(signal);
             const w = loc ? await fetchLiveWeather(loc.lat, loc.lon, [loc.city, loc.country].filter(Boolean).join(', ')) : null;
             out = w ? { ok: true, ...w } : { ok: false, error: 'Could not read weather.' };
           }
           animation = 'typing'; emotion = out.ok ? 'happy' : 'sad'; bubbleEmoji = '🌤️';
-        } else if (name === 'typeText') {
-          out = await performTypeText(args.text, Boolean(args.pressEnter));
-          animation = args.pressEnter ? 'press_enter' : 'typing'; emotion = out.ok ? 'happy' : 'sad'; bubbleEmoji = out.ok ? (args.pressEnter ? '↵' : '⌨️') : '💧';
         } else if (name === 'sendTextMessage') {
-          const st = readState();
-          const appName = String(args.app || 'WhatsApp');
-          if (!st.directTextSend && /whatsapp/i.test(appName)) {
-            pendingMessage = { to: String(args.to || ''), text: String(args.text || ''), app: appName, expiresAt: Date.now() + 90000 };
-            animation = 'typing'; emotion = 'curious'; bubbleEmoji = '💌';
-            return {
-              ok: true, transcript: text,
-              reply: `Send "${pendingMessage.text}" to ${pendingMessage.to} on ${appName}? Say yes or cancel~`,
-              emotion, animation, bubbleEmoji, targetX: null, voiceToggle,
-              speak: st.voiceEnabled, followUpSeconds: 15,
-              actions: [{ tool: name, args, ok: true, summary: 'awaiting_confirmation' }]
-            };
-          }
-          out = await performTextSend(args.to, args.text, appName);
-          animation = out.ok ? 'typing' : 'sad_pout'; emotion = out.ok ? 'happy' : 'sad'; bubbleEmoji = out.ok ? '💌' : '💧';
+          const app = String(args.app || 'WhatsApp');
+          return confirmAction({type:'message',to:args.to,text:args.text,app}, 'Send "'+args.text+'" to '+args.to+' on '+app);
+        } else if (['pressKey','hotkey','clickText','closeWindow','closeApplication','typeText'].includes(name)) {
+          const safeArgs = name === 'typeText' ? {text:String(args.text || '').replace(/[\r\n]/g,' ')} : args;
+          return confirmAction({type:'tool',name,args:safeArgs,reply:'Action completed.'}, name+' '+JSON.stringify(safeArgs));
         } else if (name === 'arrangeWindows') {
           out = await runWinAction('arrange', { mode: args.mode || 'grid' });
           animation = 'arrange'; emotion = 'happy'; bubbleEmoji = '🪟';
@@ -1962,6 +1905,7 @@ try {
               liveAudio.active = Boolean(j.active);
               if (j.beat) liveAudio.beatSeq = (liveAudio.beatSeq + 1) >>> 0;
               liveAudio.updatedAt = Date.now();
+              rhythm.sample(liveAudio,liveAudio.updatedAt);
             }
           } catch {}
         }
@@ -2003,6 +1947,12 @@ try {
   pollGsmtc();
   setInterval(pollGsmtc, 2200).unref?.();
 
+  const rhythm=require('./voice/rhythm.cjs').createRhythm();
+  let manualMusic=false, suppressDance='',lastStyleAt=0;
+  function setMusic(enabled){
+    manualMusic=enabled;
+    suppressDance=enabled?'':gsmtcState.app+'|'+(gsmtcState.title||'')+'|'+(gsmtcState.artist||'');
+  }
   function classifyMediaNow() {
     const enabled = readState().autoMediaReact !== false;
     if (!enabled) return { ok: true, enabled: false, kind: 'none', danceStyle: '', audio: liveAudio };
@@ -2055,6 +2005,10 @@ try {
       pendingMediaAsk = null;
     }
 
+    if (suppressDance && rawKey!==suppressDance) suppressDance='';
+    if (manualMusic && audioActive) kind='music';
+    if (!playing && audioActive && rhythm.musical(Date.now())) kind='music';
+    if (suppressDance===rawKey && kind==='music') kind='none';
     const mediaKey = `${kind}|${rawKey}`;
     const fgTitle = String(windowsCache?.data?.activeWindow?.title || '');
     const subtypeLabel = `${s.app || ''} ${title} ${artist} ${fgTitle}`;
@@ -2066,7 +2020,8 @@ try {
     }
     let danceStyle = '';
     if (kind === 'music') {
-      if (mediaKey !== lastMediaKey || !lastDanceStyle) {
+      if (mediaKey !== lastMediaKey || !lastDanceStyle || (liveAudio.beat && Date.now()-lastStyleAt>20000)) {
+        lastStyleAt=Date.now();
         lastDanceStyle = pickDanceStyle(title, artist, liveAudio, lastDanceStyle);
         lastMediaKey = mediaKey;
       }
@@ -2098,7 +2053,7 @@ try {
         mid: liveAudio.mid,
         treble: liveAudio.treble,
         beat: liveAudio.beat,
-        beatSeq: liveAudio.beatSeq,
+        beatSeq: liveAudio.beatSeq, beatAge: Date.now()-rhythm.lastBeat(),
         bpm: liveAudio.bpm
       }
     };
@@ -2547,6 +2502,7 @@ try {
   let lastAutoVideoReviewAt = 0;
 
   app.post('/api/companion/video-auto-review', async (req, res) => {
+    if (!workspace?.desktop.getStatus().screenPermissionGranted || workspace.desktop.getStatus().sharingPaused) return res.json({ok:false,skipped:'permission'});
     const now = Date.now();
     if (now - lastAutoVideoReviewAt < 90_000) return res.json({ ok: false, skipped: 'cooldown' });
     const apiKey = getGeminiApiKey();
@@ -2583,205 +2539,32 @@ try {
     }
   });
 
-  const _sttModelCooldown = new Map();
-  let _lastGoodSttModel = null;
-
-  function runOfflineWakeCheck(audioBase64, speakerActive = false) {
-    return new Promise((resolve) => {
-      if (!audioBase64 || audioBase64.length > 105000) return resolve(false);
-      const tmpWav = path.join(require('node:os').tmpdir(), `chibi_wake_${Date.now()}_${Math.random().toString(36).slice(2, 7)}.wav`);
-      try {
-        fs.writeFileSync(tmpWav, Buffer.from(audioBase64, 'base64'));
-      } catch {
-        return resolve(false);
-      }
-      // Strict 2-pass rejection gate (tighter when speaker audio is active so YouTube NEVER false-wakes her!):
-      const minConf = speakerActive ? 0.86 : 0.80;
-      const psScript = [
-        'Add-Type -AssemblyName System.Speech',
-        '$recs = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()',
-        'if ($recs.Count -eq 0) { Write-Output "NONE"; exit 0 }',
-        `$wf = '${tmpWav.replace(/'/g, "''")}'`,
-        '$eng1 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
-        '$dg = New-Object System.Speech.Recognition.DictationGrammar',
-        '$eng1.LoadGrammar($dg)',
-        '$eng1.SetInputToWaveFile($wf)',
-        '$rd = $eng1.Recognize()',
-        '$eng1.Dispose()',
-        'if ($rd) {',
-        '  $t = $rd.Text.Trim()',
-        '  if ($t -match "(?i)\\b(chibi|chiby|chibby|chibbi|cheebi|shibi)\\b") { Write-Output ("MATCH_DICT:" + $t); exit 0 }',
-        '  $wc = ($t -split "\\s+").Count',
-        `  if (($wc -ge 2 -and $rd.Confidence -ge ${speakerActive ? '0.28' : '0.45'}) -or $rd.Confidence -ge 0.68) { Write-Output ("REJECT_SPEECH:" + $t); exit 0 }`,
-        '}',
-        '$eng2 = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recs[0].Culture)',
-        '$choices = New-Object System.Speech.Recognition.Choices @("Chibi","Hey Chibi","Hi Chibi","OK Chibi","Chibi Chibi")',
-        '$gb = New-Object System.Speech.Recognition.GrammarBuilder($choices)',
-        '$gb.Culture = $recs[0].Culture',
-        '$eng2.LoadGrammar((New-Object System.Speech.Recognition.Grammar($gb)))',
-        '$eng2.SetInputToWaveFile($wf)',
-        '$r = $eng2.Recognize()',
-        '$eng2.Dispose()',
-        `if ($r -and $r.Confidence -ge ${minConf}) { Write-Output ("MATCH:" + $r.Text + ":" + [Math]::Round($r.Confidence,3)) } else { Write-Output "NONE" }`
-      ].join('; ');
-      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript], { windowsHide: true, timeout: 5000 }, (_err, stdout) => {
-        try { fs.unlinkSync(tmpWav); } catch {}
-        const out = String(stdout || '').trim();
-        resolve(out.startsWith('MATCH:') || out.startsWith('MATCH_DICT:'));
-      });
-    });
-  }
-
-  app.post('/api/companion/hear', async (req, res) => {
-    const audioBase64 = String(req.body?.audio || '').trim();
-    const mimeType = String(req.body?.mimeType || 'audio/wav');
-    const speakerActive = Boolean(req.body?.speakerActive) || Boolean(liveAudio.active && Date.now() - liveAudio.updatedAt < 2000);
-    const followUpActive = Boolean(req.body?.followUpActive)
-      || Boolean(pendingMessage && Date.now() <= pendingMessage.expiresAt)
-      || Boolean(pendingLocation && Date.now() <= pendingLocation.expiresAt)
-      || Boolean(pendingMediaAsk && Date.now() <= pendingMediaAsk.expiresAt);
-    if (!audioBase64 || audioBase64.length < 200) {
-      return res.json({ ok: true, empty: true, transcript: '' });
-    }
-    // FREE offline gate FIRST when not in a follow-up window:
-    // Rejects YouTube/room chatter with ZERO Gemini API quota burned and ZERO false "you said something?" popups!
-    if (!followUpActive) {
-      const wokeOffline = await runOfflineWakeCheck(audioBase64, speakerActive);
-      if (!wokeOffline) {
-        return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: '' });
-      }
-      if (audioBase64.length < 105000) {
-        pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
-        return res.json({
-          ok: true, wakeOnly: true, transcript: 'Chibi',
-          reply: pickFresh('wake', WAKE_ONLY_LINES),
-          emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
-          followUpSeconds: 5, speak: readState().voiceEnabled, actions: []
-        });
-      }
-    }
-    const apiKey = getGeminiApiKey();
-    if (!apiKey) return res.status(400).json({ ok: false, error: 'Add a Gemini API key in Settings first!' });
-    try {
-      const ai = new GoogleGenAI({ apiKey });
-      const baseSttModels = ['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemini-3.8-flash'];
-      const nowMs = Date.now();
-      const ordered = [];
-      if (_lastGoodSttModel && (_sttModelCooldown.get(_lastGoodSttModel) || 0) <= nowMs) ordered.push(_lastGoodSttModel);
-      for (const m of baseSttModels) {
-        if (!ordered.includes(m) && (_sttModelCooldown.get(m) || 0) <= nowMs) ordered.push(m);
-      }
-      const sttModels = ordered.length ? ordered : baseSttModels.slice(0, 2);
-      let tr = null;
-      let lastErr = null;
-      for (const sttModel of sttModels) {
-        let timeoutId;
-        try {
-          const genPromise = ai.models.generateContent({
-            model: sttModel,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { inlineData: { mimeType, data: audioBase64 } },
-                  { text: 'Transcribe what is spoken in English or Hinglish. Note: the assistant wake word is "Chibi" (pronounced "chee-bee"). Return ONLY the exact spoken words. Return EMPTY only if there is silence or non-speech noise.' }
-                ]
-              }
-            ],
-            config: {
-              temperature: 0.0,
-              maxOutputTokens: sttModel.includes('hydrogen') ? 256 : 80,
-              ...(sttModel.includes('hydrogen') ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {})
-            }
-          });
-          const timeoutPromise = new Promise((_, reject) => {
-            timeoutId = setTimeout(() => reject(new Error(`STT timeout ${sttModel}`)), 5500);
-          });
-          tr = await Promise.race([genPromise, timeoutPromise]).finally(() => clearTimeout(timeoutId));
-          if (tr) {
-            _lastGoodSttModel = sttModel;
-            break;
-          }
-        } catch (e) {
-          clearTimeout(timeoutId);
-          lastErr = e;
-          const msg = String(e?.message || e);
-          if (/429|quota|RESOURCE_EXHAUSTED/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 1_800_000);
-          else if (/503|UNAVAILABLE|timeout/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 90_000);
-          else if (/404|NOT_FOUND|deprecated/i.test(msg)) _sttModelCooldown.set(sttModel, Date.now() + 600_000);
-        }
-      }
-      if (!tr) {
-        const offlineWake = await runOfflineWakeCheck(audioBase64);
-        if (offlineWake) {
-          pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
-          return res.json({
-            ok: true, wakeOnly: true, transcript: 'Chibi',
-            reply: pickFresh('wake', WAKE_ONLY_LINES),
-            emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
-            followUpSeconds: 8, speak: readState().voiceEnabled, actions: []
-          });
-        }
-        pushHearLog({ status: 'stt_error', error: String(lastErr?.message || lastErr || 'unavailable'), wavLen: audioBase64.length });
-        return res.json({ ok: true, empty: true, busy: true, transcript: '' });
-      }
-      const heard = String(tr?.text || '').replace(/[*_"`]/g, '').trim();
-      if (!heard || /^EMPTY\.?$/i.test(heard) || heard.length < 2) {
-        const offlineWake = await runOfflineWakeCheck(audioBase64);
-        if (offlineWake) {
-          pushHearLog({ status: 'wake_only_offline', heard: 'Chibi', wavLen: audioBase64.length });
-          return res.json({
-            ok: true, wakeOnly: true, transcript: 'Chibi',
-            reply: pickFresh('wake', WAKE_ONLY_LINES),
-            emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
-            followUpSeconds: 8, speak: readState().voiceEnabled, actions: []
-          });
-        }
-        pushHearLog({ status: 'empty', heard, wavLen: audioBase64.length });
-        return res.json({ ok: true, empty: true, transcript: '' });
-      }
-      const wakeMatch = WAKE_WORD_RE.exec(heard);
-      if (!wakeMatch && !followUpActive) {
-        pushHearLog({ status: 'ignored_no_wake', heard, followUpActive, wavLen: audioBase64.length });
-        return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: heard });
-      }
-      if (!wakeMatch && followUpActive && heard.split(/\s+/).length > 10) {
-        pushHearLog({ status: 'ignored_long_ambient', heard, followUpActive });
-        return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: heard });
-      }
-      let command = heard;
-      if (wakeMatch) {
-        const gRe = new RegExp(WAKE_WORD_RE.source, 'gi');
-        command = heard.replace(gRe, ' ').replace(/\s+/g, ' ').trim();
-      }
-      if (!command || command.length < 2) {
-        pushHearLog({ status: 'wake_only', heard });
-        return res.json({
-          ok: true, wakeOnly: true, transcript: heard,
-          reply: pickFresh('wake', WAKE_ONLY_LINES),
-          emotion: 'curious', animation: 'wave', bubbleEmoji: '👂',
-          followUpSeconds: 6, speak: readState().voiceEnabled, actions: []
-        });
-      }
-      if (command.split(/\s+/).length > 18) {
-        pushHearLog({ status: 'ignored_long_cmd', heard, command });
-        return res.json({ ok: true, empty: true, ignoredNoWake: true, transcript: heard });
-      }
-      pushHearLog({ status: 'matched', heard, command, followUpActive });
-      const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-      const turn = await handleCompanionTurn(command, history);
-      res.json({ ...turn, followUpSeconds: turn.followUpSeconds || 0 });
-    } catch (err) {
-      pushHearLog({ status: 'exception', error: String(err?.message || err) });
-      res.json({ ok: true, empty: true, busy: true, transcript: '' });
-    }
+  const voice = require('./voice/controller.cjs').createVoiceController({
+    allowLocation,onReset:()=>{pendingMediaAsk=null;},
+    readState, writeState, workspace:()=>workspace, native:executeDesktopTool, setMusic,
+    checkout:require('./voice/checkout.cjs').createCheckout({dataDir,
+      audit:entry=>workspace?.wsDb.audit(entry),cityLookup:async()=>{
+        const loc=await currentLocation();
+        return readState().locationEnabled && loc?.city || '';
+      }}),
+    turn:handleCompanionTurn, sendMessage:performTextSend, getGeminiApiKey, GoogleGenAI,
+    log:pushHearLog, wakeLine:()=>pickFresh('wake', WAKE_ONLY_LINES),
+    speakerActive:()=>liveAudio.active && Date.now()-liveAudio.updatedAt < 2000
+  });
+  app.post('/api/companion/dictate', async(req,res)=>{
+    try { res.json({ok:true,text:await voice.dictate(req.body?.audio)}); }
+    catch {res.json({ok:false,error:'Unable to transcribe.'});}
+  });
+  app.post('/api/companion/hear', async (req,res) => {
+    try { res.json(await voice.hear(req.body || {})); }
+    catch { res.json({ok:false,error:'Could not process speech. Please try again.'}); }
   });
 
   app.post('/api/companion/chat', async (req, res) => {
     const text = String(req.body?.text || '').trim();
     if (!text) return res.status(400).json({ ok: false, error: 'text is required' });
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-8) : [];
-    const out = await handleCompanionTurn(text, history);
+    const out = await voice.dispatch(text, history);
     if (!out.ok) return res.status(400).json(out);
     res.json(out);
   });
@@ -2789,7 +2572,7 @@ try {
   // Mount Chibi AI Workspace backend (Phases 1-8) non-destructively
   try {
     const { registerWorkspaceRoutes } = require('./workspace/index.cjs');
-    registerWorkspaceRoutes(app, { ...deps, getWindowsState: (force = false) => getWindowsAndMovieState(force) });
+    workspace = registerWorkspaceRoutes(app, { ...deps, voice, getWindowsState: (force = false) => getWindowsAndMovieState(force) });
     console.log('[Workspace] Mounted /api/workspace/* routes');
   } catch (err) {
     console.error('[Workspace] Failed to mount workspace routes:', err?.message || err);

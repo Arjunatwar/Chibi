@@ -1,203 +1,162 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-
-// Honest capability matrix per provider — NEVER pretend an API supports something it doesn't!
+const api = 'https://generativelanguage.googleapis.com/v1beta/';
 const STUDIO_CAPABILITIES = {
-  image: {
-    gemini: { provider: 'gemini', model: 'imagen-3.0-generate-002', aspectRatios: ['1:1', '16:9', '9:16', '4:3', '3:4'], negativePrompt: true, imageToImage: false, variations: true, inpainting: false, maxOutputs: 4 },
-    openai: { provider: 'openai', model: 'gpt-image-1', aspectRatios: ['1:1', '3:2', '2:3'], negativePrompt: false, imageToImage: true, variations: false, inpainting: true, maxOutputs: 4 }
-  },
-  video: {
-    gemini: { provider: 'gemini', model: 'veo-2.0-generate-001', textToVideo: true, imageToVideo: true, firstLastFrame: false, aspectRatios: ['16:9', '9:16'], durations: [5, 6, 8], cameraInstructions: true }
-  },
-  '3d': {
-    custom: { provider: 'custom', textTo3D: true, imageTo3D: true, formats: ['glb', 'gltf', 'obj'], note: 'Add a custom Text/Image-to-3D endpoint (Tripo3D, Meshy, or self-hosted) + API key in Models.' }
-  }
+  image:{gemini:{provider:'gemini',model:'gemini-nano-banana-3',aspectRatios:['1:1','16:9','9:16','4:3','3:4'],sizes:['1K','2K','4K'],imageToImage:true}},
+  video:{gemini:{provider:'gemini',model:'gemini-omni-1.2-flash',aspectRatios:['16:9','9:16'],resolutions:['720p','1080p'],firstLastFrame:true,durations:[3,4,5,6,8,10,15]}}
 };
-
-function createStudioService(wsDb, models) {
-  const { db, wsDir, uid, safeJsonParse, audit } = wsDb;
-  const mediaDir = path.join(wsDir, 'media');
-  fs.mkdirSync(mediaDir, { recursive: true });
-
-  function saveBinary(ext, buf) {
-    const fileName = `gen_${Date.now()}_${uid('m')}.${ext}`;
-    const full = path.join(mediaDir, fileName);
-    fs.writeFileSync(full, buf);
-    return { filePath: full, url: `/api/workspace/media/${fileName}` };
-  }
-
-  function listJobs(kind = '', limit = 40) {
-    const lim = Math.max(1, Math.min(200, Number(limit) || 40));
-    const rows = kind
-      ? db.prepare(`SELECT * FROM ws_media_jobs WHERE kind = ? ORDER BY created_at DESC LIMIT ?`).all(kind, lim)
-      : db.prepare(`SELECT * FROM ws_media_jobs ORDER BY created_at DESC LIMIT ?`).all(lim);
-    return rows.map((r) => ({
-      id: r.id, kind: r.kind, providerId: r.provider_id, modelId: r.model_id,
-      projectId: r.project_id, prompt: r.prompt, params: safeJsonParse(r.params_json, {}),
-      status: r.status, outputPath: r.output_path, outputUrl: r.output_url,
-      error: r.error, createdAt: r.created_at, updatedAt: r.updated_at
-    }));
-  }
-
-  function createJob({ kind, providerId, modelId, projectId = '', prompt, params = {} }) {
-    const id = uid('job');
-    const now = Date.now();
-    db.prepare(`
-      INSERT INTO ws_media_jobs(id, kind, provider_id, model_id, project_id, prompt, params_json, status, output_path, output_url, error, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 'running', '', '', '', ?, ?)
-    `).run(id, kind, providerId || '', modelId || '', projectId || '', String(prompt || ''), JSON.stringify(params || {}), now, now);
-    return id;
-  }
-
-  function finishJob(id, status, { outputPath = '', outputUrl = '', error = '' } = {}) {
-    db.prepare(`UPDATE ws_media_jobs SET status=?, output_path=?, output_url=?, error=?, updated_at=? WHERE id=?`).run(status, outputPath, outputUrl, error, Date.now(), id);
-    return listJobs('', 1).find((j) => j.id === id) || db.prepare(`SELECT * FROM ws_media_jobs WHERE id=?`).get(id);
-  }
-
-  function getCapabilities() {
-    const providers = models.listProviders();
-    const hasKey = (id) => Boolean(providers.find((p) => p.id === id && p.enabled && p.hasKey));
-    return {
-      ok: true,
-      image: Object.entries(STUDIO_CAPABILITIES.image).map(([id, c]) => ({ ...c, configured: hasKey(id) })),
-      video: Object.entries(STUDIO_CAPABILITIES.video).map(([id, c]) => ({ ...c, configured: hasKey(id) })),
-      '3d': providers.filter((p) => (p.capabilities || []).includes('3d')).map((p) => ({
-        provider: p.id, displayName: p.displayName, configured: p.enabled && p.hasKey,
-        formats: ['glb', 'gltf', 'obj'], textTo3D: true, imageTo3D: true
-      }))
-    };
-  }
-
-  async function generateImage({ providerId = 'gemini', modelId = '', prompt, aspectRatio = '1:1', negativePrompt = '', count = 1, projectId = '' }) {
-    const cleanPrompt = String(prompt || '').trim();
-    if (!cleanPrompt) return { ok: false, error: 'Prompt is required.' };
-    const p = models.getProvider(providerId);
-    if (!p) return { ok: false, error: `Unknown provider: ${providerId}` };
-    const key = models.getSecret(p.secretName);
-    if (!key && p.locality !== 'local') {
-      return { ok: false, error: `No API key configured for ${p.displayName}. Add it in Models.` };
-    }
-    const jobId = createJob({ kind: 'image', providerId, modelId: modelId || STUDIO_CAPABILITIES.image[providerId]?.model || '', projectId, prompt: cleanPrompt, params: { aspectRatio, negativePrompt, count } });
-
-    try {
-      if (providerId === 'gemini') {
-        const m = modelId || 'imagen-3.0-generate-002';
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:predict?key=${encodeURIComponent(key)}`;
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            instances: [{ prompt: cleanPrompt }],
-            parameters: { sampleCount: Math.max(1, Math.min(4, Number(count) || 1)), aspectRatio, ...(negativePrompt ? { negativePrompt } : {}) }
-          })
-        });
-        const json = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
-        const preds = Array.isArray(json?.predictions) ? json.predictions : [];
-        const b64 = preds[0]?.bytesBase64Encoded;
-        if (!b64) throw new Error('Provider returned no image bytes.');
-        const saved = saveBinary('png', Buffer.from(b64, 'base64'));
-        const job = finishJob(jobId, 'done', { outputPath: saved.filePath, outputUrl: saved.url });
-        audit({ actor: 'studio.image', action: 'image.generate', target: m, risk: 'low', outcome: 'ok' });
-        return { ok: true, job, outputUrl: saved.url };
-      }
-
-      // OpenAI / OpenAI-compatible /images/generations
-      const sizeMap = { '1:1': '1024x1024', '3:2': '1536x1024', '2:3': '1024x1536', '16:9': '1536x1024', '9:16': '1024x1536' };
-      const resp = await fetch(`${p.baseUrl}/images/generations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({ model: modelId || 'gpt-image-1', prompt: cleanPrompt, n: Math.max(1, Math.min(4, Number(count) || 1)), size: sizeMap[aspectRatio] || '1024x1024' })
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
-      const b64 = json?.data?.[0]?.b64_json;
-      const remoteUrl = json?.data?.[0]?.url;
-      let saved = { filePath: '', url: remoteUrl || '' };
-      if (b64) saved = saveBinary('png', Buffer.from(b64, 'base64'));
-      else if (!remoteUrl) throw new Error('Provider returned no image data.');
-      const job = finishJob(jobId, 'done', { outputPath: saved.filePath, outputUrl: saved.url });
-      audit({ actor: 'studio.image', action: 'image.generate', target: providerId, risk: 'low', outcome: 'ok' });
-      return { ok: true, job, outputUrl: saved.url };
-    } catch (err) {
-      const msg = String(err?.message || err);
-      finishJob(jobId, 'failed', { error: msg });
-      return { ok: false, error: models.normalizeApiError(providerId, modelId || 'image', err).message };
-    }
-  }
-
-  async function generateVideo({ providerId = 'gemini', modelId = '', prompt, aspectRatio = '16:9', durationSec = 5, cameraMove = '', projectId = '' }) {
-    const cleanPrompt = String(prompt || '').trim();
-    if (!cleanPrompt) return { ok: false, error: 'Prompt is required.' };
-    const p = models.getProvider(providerId);
-    if (!p) return { ok: false, error: `Unknown provider: ${providerId}` };
-    const key = models.getSecret(p.secretName);
-    if (!key) return { ok: false, error: `No API key configured for ${p.displayName}. Add it in Models.` };
-    const fullPrompt = cameraMove ? `${cleanPrompt}. Camera movement: ${cameraMove}.` : cleanPrompt;
-    const jobId = createJob({ kind: 'video', providerId, modelId: modelId || 'veo-2.0-generate-001', projectId, prompt: fullPrompt, params: { aspectRatio, durationSec, cameraMove } });
-    try {
-      const m = modelId || 'veo-2.0-generate-001';
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:predictLongRunning?key=${encodeURIComponent(key)}`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          instances: [{ prompt: fullPrompt }],
-          parameters: { aspectRatio, durationSeconds: Math.max(5, Math.min(8, Number(durationSec) || 5)) }
-        })
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
-      const opName = json?.name || '';
-      db.prepare(`UPDATE ws_media_jobs SET status='queued', params_json=?, updated_at=? WHERE id=?`)
-        .run(JSON.stringify({ aspectRatio, durationSec, cameraMove, operationName: opName }), Date.now(), jobId);
-      audit({ actor: 'studio.video', action: 'video.generate.queued', target: m, risk: 'low', outcome: 'ok' });
-      return { ok: true, jobId, status: 'queued', operationName: opName, message: 'Video job submitted to provider.' };
-    } catch (err) {
-      const msg = String(err?.message || err);
-      finishJob(jobId, 'failed', { error: msg });
-      return { ok: false, error: models.normalizeApiError(providerId, modelId || 'veo', err).message };
-    }
-  }
-
-  async function generate3D({ providerId = '', prompt = '', format = 'glb', projectId = '' }) {
-    const provs = models.listProviders().filter((p) => (p.capabilities || []).includes('3d') && p.enabled && p.hasKey);
-    const chosen = providerId ? models.getProvider(providerId) : provs[0];
-    if (!chosen || !chosen.hasKey) {
-      return {
-        ok: false,
-        error: 'No 3D generation provider configured yet. Add a custom Text/Image-to-3D API endpoint (with capability "3d") in Models, or drop any local .glb / .gltf / .obj file into the 3D viewport to inspect & export.'
-      };
-    }
-    const jobId = createJob({ kind: '3d', providerId: chosen.id, modelId: 'custom-3d', projectId, prompt, params: { format } });
-    try {
-      const key = models.getSecret(chosen.secretName);
-      const resp = await fetch(`${chosen.baseUrl}/3d/generations`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-        body: JSON.stringify({ prompt, format })
-      });
-      const json = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(json?.error?.message || `HTTP ${resp.status}`);
-      const outUrl = json?.model_url || json?.url || '';
-      const job = finishJob(jobId, outUrl ? 'done' : 'queued', { outputUrl: outUrl });
-      return { ok: true, job, outputUrl: outUrl };
-    } catch (err) {
-      finishJob(jobId, 'failed', { error: String(err?.message || err) });
-      return { ok: false, error: String(err?.message || err) };
-    }
-  }
-
-  function resolveMediaFile(fileName) {
-    const base = path.basename(String(fileName || ''));
-    const full = path.join(mediaDir, base);
-    if (!full.startsWith(mediaDir + path.sep) || !fs.existsSync(full)) return null;
-    return full;
-  }
-
-  return { getCapabilities, listJobs, generateImage, generateVideo, generate3D, resolveMediaFile, mediaDir };
+function meshObj(text) {
+  const obj=JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/g,''));
+  const {vertices:v,faces:f}=obj;
+  if (!Array.isArray(v) || v.length<3 || v.length>4096 || !Array.isArray(f) || !f.length || f.length>8192 ||
+    !v.every(p=>Array.isArray(p) && p.length===3 && p.every(n=>Number.isFinite(n) && Math.abs(n)<10000)) ||
+    !f.every(t=>Array.isArray(t) && t.length===3 && new Set(t).size===3 && t.every(n=>Number.isInteger(n) && n>=0 && n<v.length)))
+    throw new Error('Gemini returned invalid mesh geometry. Try a simpler object.');
+  return [...v.map(p=>'v '+p.join(' ')),...f.map(t=>'f '+t.map(n=>n+1).join(' '))].join('\n');
 }
-
-module.exports = { createStudioService, STUDIO_CAPABILITIES };
+function createStudioService(wsDb,models,desktop) {
+  const {db,wsDir,uid,safeJsonParse,audit,redactSecrets}=wsDb;
+  const mediaDir=path.join(wsDir,'media');
+  fs.mkdirSync(mediaDir,{recursive:true});
+  const polling=new Map();
+  const getKey=()=>models.getSecret('provider:gemini');
+  function getCapabilities(){
+    const configured=!!getKey();
+    return {ok:true,image:[{...STUDIO_CAPABILITIES.image.gemini,configured}],video:[{...STUDIO_CAPABILITIES.video.gemini,configured}],
+      '3d':[{provider:'gemini',displayName:'Gemini low-poly mesh',formats:['obj'],configured}]};
+  }
+  function job(r) {
+    if (!r) return null;
+    return {id:r.id,kind:r.kind,providerId:r.provider_id,modelId:r.model_id,projectId:r.project_id,prompt:r.prompt,
+      params:safeJsonParse(r.params_json,{}),status:r.status,outputUrl:r.output_url,error:redactSecrets(r.error),
+      createdAt:r.created_at,updatedAt:r.updated_at};
+  }
+  function getJob(id){return job(db.prepare('SELECT * FROM ws_media_jobs WHERE id=?').get(id));}
+  function listJobs(kind='',limit=40){
+    return db.prepare("SELECT * FROM ws_media_jobs WHERE (?='' OR kind=?) ORDER BY created_at DESC LIMIT ?")
+      .all(kind,kind,Math.max(1,Math.min(200,Number(limit)||40))).map(job);
+  }
+  function update(id,status,{file='',error='',params}={}){
+    const url=file?'/api/workspace/media/'+file:'';
+    db.prepare('UPDATE ws_media_jobs SET status=?, output_path=?, output_url=?, error=?, params_json=COALESCE(?,params_json),updated_at=? WHERE id=?')
+      .run(status,file?path.join(mediaDir,file):'',url,error,params?JSON.stringify(params):null,Date.now(),id);
+    return {ok:status!=='failed',jobId:id,job:getJob(id),status,outputUrl:url,error,message:status==='done'?'Saved to your workspace.':'Job submitted to Gemini.'};
+  }
+  function save(id,ext,bytes){
+    if (!bytes.length || bytes.length>80*1024*1024) throw new Error('Empty or oversized media output.');
+    const file=uid('gen')+'.'+ext;
+    fs.writeFileSync(path.join(mediaDir,file),bytes,{flag:'wx'});
+    audit({actor:'studio',action:'studio.generate',target:id,outcome:'ok'});
+    return update(id,'done',{file});
+  }
+  async function request(resource,body,signal){
+    const response=await fetch(api+resource,{method:body?'POST':'GET',headers:{'x-goog-api-key':getKey(),'Content-Type':'application/json'},
+      redirect:'error',body:body?JSON.stringify(body):undefined,signal});
+    if (!response.ok) throw Object.assign(new Error('Gemini HTTP '+response.status),{status:response.status});
+    return response.json();
+  }
+  function receive(j,data) {
+    if (['cancelled','failed','incomplete'].includes(data.status) || data.error)
+      return update(j.id,'failed',{error:'Gemini did not complete this job. Check your prompt, quota and access.'});
+    const output=(data.steps||[]).filter(step=>step.type==='model_output').flatMap(step=>step.content||[])
+      .find(p=>p.type===j.kind && p.data);
+    if (output) {
+      const ext={'video/mp4':'mp4','image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[output.mime_type];
+      if (!ext || (ext==='mp4') !== (j.kind==='video')) throw new Error('Unexpected media format.');
+      return save(j.id,ext,Buffer.from(output.data,'base64'));
+    }
+    if (['in_progress','queued'].includes(data.status) && /^[a-zA-Z0-9_-]{1,512}$/.test(data.id))
+      return update(j.id,'queued',{params:{...j.params,interactionId:data.id}});
+    return update(j.id,'failed',{error:'Gemini returned no usable media.'});
+  }
+  async function generate(kind,input={}) {
+    const {providerId='gemini',modelId,projectId='',references=[],cameraMove='',durationSec=5,resolution}=input;
+    const prompt=String(input.prompt||'').trim();
+    const cap=STUDIO_CAPABILITIES[kind]?.gemini;
+    if (providerId!=='gemini' || (modelId && modelId!==cap?.model)) return {ok:false,error:'Only the configured Gemini model is allowed.'};
+    if (!getKey()) return {ok:false,error:'No API key configured for Gemini. Add it in Settings.'};
+    if (!prompt || prompt.length>8000) return {ok:false,error:'Enter a prompt of up to 8,000 characters.'};
+    if (desktop?.getStatus().emergencyStopped) return {ok:false,error:'Control is stopped.'};
+    if (!Array.isArray(references) || references.length>(kind==='video'?2:1) ||
+      references.some(r=>!/^image\/(png|jpeg|webp)$/.test(r?.mime_type) || typeof r.data!=='string' || !r.data || r.data.length>3800000))
+      return {ok:false,error:'Choose a smaller JPG, PNG or WebP reference.'};
+    const ratio=input.aspectRatio || cap?.aspectRatios[0];
+    if (cap && !cap.aspectRatios.includes(ratio)) return {ok:false,error:'Unsupported aspect ratio.'};
+    const params={aspectRatio:ratio,resolution,durationSec,cameraMove,referenceCount:references.length};
+    const id=uid('job'), now=Date.now();
+    db.prepare("INSERT INTO ws_media_jobs(id,kind,provider_id,model_id,project_id,prompt,params_json,status,output_path,output_url,error,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'running','','','',?,?)")
+      .run(id,kind,'gemini',cap?.model || 'gemini-mesh',projectId,prompt,JSON.stringify(params),now,now);
+    const ctrl=new AbortController(), release=desktop?.track(ctrl);
+    const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(180000)]);
+    try {
+      if (kind==='3d') {
+        const src=references[0];
+        const out=await models.generate({task:'coding',temperature:.2,maxTokens:8192,signal,
+          system:'Design a small original low-poly mesh. Output only strict JSON {"vertices":[[x,y,z]],"faces":[[a,b,c]]}. Y is up, centered, height 2. Integers in faces are zero-based vertex indices. Complete triangles only. No code.',
+          messages:[{role:'user',content:prompt,imageBase64:src?.data,imageMime:src?.mime_type}]});
+        if (!out.ok) throw new Error(out.error.message);
+        signal.throwIfAborted();
+        return save(id,'obj',Buffer.from(meshObj(out.text)));
+      }
+      const video=kind==='video';
+      const format={type:kind,aspect_ratio:ratio};
+      if (video) {
+        if (!Number.isInteger(durationSec) || durationSec<3 || durationSec>(references.length===2?10:15)) throw new Error('Invalid duration for the selected frames.');
+        format.duration=durationSec+'s';
+        format.resolution=cap.resolutions.includes(resolution)?resolution:'720p';
+      } else format.image_size=cap.sizes.includes(resolution)?resolution:'1K';
+      const text=prompt+(video && cameraMove?'. Camera movement: '+cameraMove:'');
+      const content=references.length?[...references.map(r=>({type:'image',data:r.data,mime_type:r.mime_type})),{type:'text',text}]:text;
+      const data=await request('interactions',{model:cap.model,input:content,response_format:format,...(video?{background:true}:{})},signal);
+      signal.throwIfAborted();
+      return receive(getJob(id),data);
+    } catch(e) {
+      const error=signal.aborted?'Request stopped or timed out.':redactSecrets(models.normalizeApiError('gemini',cap?.model||'mesh',e).message);
+      return update(id,'failed',{error});
+    } finally {release?.();}
+  }
+  async function check(id){
+    const j=getJob(id);
+    if (!j || j.providerId!=='gemini') return {ok:false,error:'Missing Gemini job.'};
+    if (j.status!=='queued') return {ok:true,job:j,status:j.status};
+    if (!getKey() || desktop?.getStatus().emergencyStopped) return {ok:false,error:'Gemini unavailable or paused.'};
+    const {interactionId,operationName}=j.params;
+    const signal=AbortSignal.timeout(60000);
+    try {
+      if (/^[A-Za-z0-9_-]{1,512}$/.test(interactionId||'')) return receive(j,await request('interactions/'+interactionId,null,signal));
+      // Existing Veo operations may still have a downloadable result. Never forward the key to redirects.
+      if (!/^(?:models\/veo-[\w.-]+\/)?operations\/[\w-]+$/.test(operationName||'')) throw new Error('Missing operation ID.');
+      const op=await request(operationName,null,signal);
+      if (!op.done) return {ok:true,job:j,status:'queued'};
+      const video=op.response?.generateVideoResponse?.generatedSamples?.[0]?.video;
+      if (!video?.uri) return update(id,'failed',{error:'No downloadable video returned.'});
+      const uri=new URL(video.uri);
+      if (uri.origin!=='https://generativelanguage.googleapis.com' || !/^\/v1(?:beta)?\/files\/[\w-]+:download$/.test(uri.pathname))
+        throw new Error('Invalid video source.');
+      let r=await fetch(uri,{headers:{'x-goog-api-key':getKey()},redirect:'manual',signal});
+      if ([301,302,303,307,308].includes(r.status)) {
+        const dest=new URL(r.headers.get('location'));
+        if (dest.protocol!=='https:' || !/(^|\.)google(?:apis|usercontent)\.com$/.test(dest.hostname)) throw new Error('Invalid download redirect.');
+        r=await fetch(dest,{redirect:'error',signal});
+      }
+      if (!r.ok || !r.headers.get('content-type')?.startsWith('video/mp4')) throw new Error('Video download failed.');
+      return save(id,'mp4',Buffer.from(await r.arrayBuffer()));
+    } catch(e){
+      if (e.status===404 || e.status===410) return update(id,'failed',{error:'Gemini job expired or unavailable.'});
+      return {ok:false,error:'Could not check Gemini yet. Retry later.'};
+    }
+  }
+  function pollJob(id) {
+    if (!polling.has(id)) polling.set(id,check(id).finally(()=>polling.delete(id)));
+    return polling.get(id);
+  }
+  function resolveMediaFile(name) {
+    if (!/^[\w.-]+\.(?:png|jpe?g|webp|mp4|obj)$/i.test(name)) return null;
+    const full=path.join(mediaDir,name);
+    return fs.existsSync(full) && fs.lstatSync(full).isFile()?full:null;
+  }
+  return {getCapabilities,listJobs,getJob,pollJob,generateImage:x=>generate('image',x),generateVideo:x=>generate('video',x),
+    generate3D:x=>generate('3d',x),resolveMediaFile,mediaDir};
+}
+module.exports={createStudioService,STUDIO_CAPABILITIES,meshObj};

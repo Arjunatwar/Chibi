@@ -256,6 +256,7 @@
           <h1>Start with Windows?</h1>
           <p>Should Chibi automatically launch onto your taskbar when you turn on your PC? You can change this anytime in Settings.</p>
 
+          <label><input type="checkbox" id="allow-mic"> Allow the microphone to listen for “Chibi”. After wake-up, questions may be sent to Gemini.</label>
           <button id="autostart-yes" class="btn">Yes, start with Windows and hop down</button>
           <button id="autostart-no" class="btn ghost">No, I will open her myself</button>
           <div id="step2-msg" class="msg ok"></div>
@@ -423,6 +424,7 @@
       keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') continueBtn.click(); });
 
       async function finishAndDrop(autoStart) {
+        await fetch('/api/companion/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({listenEnabled:document.getElementById('allow-mic').checked})});
         document.getElementById('autostart-yes').disabled = true;
         document.getElementById('autostart-no').disabled = true;
         document.getElementById('pedestal').style.opacity = '0';

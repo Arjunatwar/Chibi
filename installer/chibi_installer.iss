@@ -1,10 +1,12 @@
 ; Chibi Desktop Companion - Production Installer Script (Inno Setup 6)
 #define MyAppName "Chibi"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "Chibi Desktop Companion"
 #define MyAppExeName "Chibi.exe"
-#define StageDir "C:\Users\Anshu ojha\.gemini\antigravity\brain\d8342d84-a224-4639-95a5-bd27fde79059\scratch\chibi_stage"
-#define IconPath "C:\Users\Anshu ojha\AppData\Local\Programs\KIRA-Companion\resources\app\build\icon.ico"
+#ifndef StageDir
+  #define StageDir SourcePath + "stage"
+#endif
+#define IconPath SourcePath + "..\build\icon.ico"
 
 [Setup]
 AppId={{8F54A3E9-4A72-41C6-B8C2-92A76D0F4E21}
@@ -15,7 +17,7 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputDir=D:\chibi
+OutputDir=output
 OutputBaseFilename=Chibi_Setup
 SetupIconFile={#IconPath}
 UninstallDisplayIcon={app}\{#MyAppExeName}

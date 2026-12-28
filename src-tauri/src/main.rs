@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod workspace;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{Read, Write};
@@ -1097,6 +1098,7 @@ fn main() {
     let lbtn_poll = Arc::clone(&lbtn_down);
 
     tauri::Builder::default()
+        .manage(workspace::Inbox::default())
         .manage(CompanionState {
             backend: Arc::clone(&backend),
             hit_rects,
@@ -1112,6 +1114,9 @@ fn main() {
             epoch,
         })
         .invoke_handler(tauri::generate_handler![
+            workspace::open_workspace,
+            workspace::take_workspace_request,
+            workspace::set_overlay,
             set_hit_rects,
             set_dragging,
             set_focusable,
@@ -1170,6 +1175,7 @@ fn main() {
                         let mut last_noact = true;
                         let mut hold_interactive = false;
                         let mut last_paused = run_setup;
+                        let mut escape_down = false;
                         let mut key_prev = [false; 256];
                         let mut mb_prev = [false; 3];
                         let mut tick: u64 = 0;
@@ -1183,6 +1189,12 @@ fn main() {
                                 continue;
                             }
 
+                            // Observe the rising edge without consuming Escape in the foreground app.
+                            let esc = unsafe { win32::GetAsyncKeyState(0x1b) } < 0;
+                            if esc && !escape_down {
+                                let _ = win_clone.eval("window.__kira?.emergencyStop?.()");
+                            }
+                            escape_down = esc;
                             if tick % 3 == 0 && !last_paused && !focus_poll.load(Ordering::Relaxed) {
                                 if win32::sample_typing_keys(&mut key_prev) {
                                     let ms = epoch.elapsed().as_millis() as u64;
@@ -1288,9 +1300,10 @@ fn main() {
             }
 
             let chat_item = MenuItem::with_id(app, "chat", "Chat with Chibi", true, None::<&str>)?;
+            let workspace_item = MenuItem::with_id(app, "workspace", "AI Workspace", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Chibi", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&chat_item, &settings_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&chat_item, &workspace_item, &settings_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -1302,6 +1315,12 @@ fn main() {
                             if let Some(w) = app_handle.get_webview_window("companion") {
                                 let _ = w.eval("window.__kira?.openChat?.()");
                             }
+                        }
+                        "workspace" => {
+                            let app = app_handle.clone();
+                            tauri::async_runtime::spawn(async move {
+                                let _ = workspace::open_workspace(app, None).await;
+                            });
                         }
                         "settings" => open_settings_window(app_handle),
                         "quit" => {

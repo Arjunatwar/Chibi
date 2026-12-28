@@ -1,6 +1,6 @@
 import * as THREE from './three.module.min.js';
 
-// Standalone Chibi Companion v5 (User's cutegirl_chibi 20-bone toy model ONLY)
+import { createListener, encodeWav16k } from './voice-client.js';
 // - Strict single-owner Animation State Machine (zero overlapping/interfering animations!)
 // - Smooth climb_down (prep peek -> parabolic hop -> soft landing crouch), zero teleporting!
 // - Edge-only autonomous roaming (NEVER wanders to the center of your screen on her own!)
@@ -86,7 +86,7 @@ function dampAngle(cur, target, lambda, dt) {
 }
 
 // --- Renderer, Scene, Camera, Soft Anime Lighting ---
-const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'default' });
 renderer.setPixelRatio(Math.min(Math.max((window.devicePixelRatio || 1) * 1.5, 2.0), 3.0));
 renderer.setSize(WIN_W, WIN_H, false);
 renderer.setClearColor(0x000000, 0);
@@ -379,9 +379,20 @@ chibiRoot.add(portal3D);
 const bonesByName = {};
 const toyOverrides = {};
 
+let mochi = null;
 async function loadChibiModel() {
   try {
     const meta = await (await fetch('/assets/chibi/chibi_meta.json?v=10')).json();
+    if (state.characterId === 'mochi') {
+      const { createMochi } = await import('./mochi.js');
+      mochi = createMochi(meta);
+      Object.assign(bonesByName,mochi.bones);
+      chibiRoot.add(mochi.root);
+      chibiReady = true;
+      showBubble(state.listenEnabled ? 'Hi! Say “Chibi” to wake me.' : 'Hi! Listening is off in Settings.', 'curious', '', 3300);
+      reportHitRects(true);
+      return;
+    }
     const buf = await (await fetch('/assets/chibi/chibi_mesh.bin?v=10')).arrayBuffer();
     const pos = new Float32Array(buf, meta.parts.position.offset, meta.parts.position.bytes / 4);
     const norm = new Float32Array(buf, meta.parts.normal.offset, meta.parts.normal.bytes / 4);
@@ -1267,14 +1278,17 @@ async function pollWindows() {
 
 // --- Turn Handling ---
 function applyBackendReply(data, sourceTranscript = null) {
+  if (data?.empty) return;
   if (!data?.ok) { showBubble(data?.error || 'Could not reach Gemini.', 'sad', '💧', 4800); return; }
   if (data.followUpSeconds !== undefined) state.followUpUntil = data.followUpSeconds > 0 ? performance.now() + data.followUpSeconds * 1000 : 0;
-  if (sourceTranscript) state.history.push({ role: 'user', text: sourceTranscript });
-  state.history.push({ role: 'model', text: data.reply });
+  if (!data.privateTurn && sourceTranscript) state.history.push({ role: 'user', text: sourceTranscript });
+  if (!data.privateTurn) state.history.push({ role: 'model', text: data.reply });
   state.history = state.history.slice(-16);
 
-  if (data.voiceToggle === 'on') void startVoice();
-  else if (data.voiceToggle === 'off') stopVoice();
+  if (data.voiceToggle) state.voiceEnabled=data.voiceToggle==='on';
+  if (!state.voiceEnabled) window.speechSynthesis?.cancel();
+  void applySurface(data).catch(()=>showBubble('Could not open that window.','sad','',3800));
+  speakReply(data);
 
   const em = data.emotion || 'neutral';
   setMood(em, 20000);
@@ -1450,10 +1464,13 @@ async function syncSettings() {
       state.alwaysOnTop = st.alwaysOnTop;
       void invoke('set_always_on_top', { enabled: state.alwaysOnTop });
     }
-    if (typeof st.voiceEnabled === 'boolean' && st.voiceEnabled !== state.voiceEnabled) {
-      if (st.voiceEnabled) void startVoice();
-      else stopVoice();
-    }
+    if (state.characterId && state.characterId !== st.characterId) { location.reload(); return; }
+    state.characterId=st.characterId;
+    state.listenEnabled=Boolean(st.listenEnabled && st.setupComplete);
+    state.voiceEnabled=Boolean(st.voiceEnabled);
+    if (!state.listenEnabled) stopLive();
+    if (!state.voiceEnabled) window.speechSynthesis?.cancel();
+    void listener.start();
   } catch {}
 }
 
@@ -1582,135 +1599,68 @@ async function pollTelemetry() {
 }
 
 // --- Always-On Alexa-Style "Chibi" Wake-Word Listener ---
-let listenCtx = null, listenStream = null, listenProc = null, hearBusy = false;
 
-function encodeWav16k(samples, srcRate) {
-  const targetRate = 16000, ratio = srcRate / targetRate;
-  const outLen = Math.max(1, Math.floor(samples.length / ratio));
-  let peak = 0;
-  for (let i = 0; i < samples.length; i += 2) { const a = Math.abs(samples[i] || 0); if (a > peak) peak = a; }
-  const gain = peak > 0.004 && peak < 0.7 ? Math.min(8.0, 0.78 / peak) : 1.0;
-  const pcm = new Int16Array(outLen);
-  for (let i = 0; i < outLen; i++) pcm[i] = Math.round(clamp((samples[Math.floor(i * ratio)] || 0) * gain, -1, 1) * 32767);
-  const buf = new ArrayBuffer(44 + pcm.byteLength), v = new DataView(buf);
-  const ws = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-  ws(0, 'RIFF'); v.setUint32(4, 36 + pcm.byteLength, true); ws(8, 'WAVE'); ws(12, 'fmt ');
-  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-  v.setUint32(24, targetRate, true); v.setUint32(28, targetRate * 2, true);
-  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-  ws(36, 'data'); v.setUint32(40, pcm.byteLength, true);
-  new Uint8Array(buf, 44).set(new Uint8Array(pcm.buffer));
-  const bytes = new Uint8Array(buf); let bin = '';
-  for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(bin);
-}
 
-let micStatus = { phase: 'init', ctxState: 'none', trackLabel: '', lastRms: 0, peakRms: 0, noiseFloor: 0.003, clipsSent: 0, err: null };
-function pushMicDiag() {
-  if (state.paused) return;
-  void fetch(`${API_BASE}/api/companion/mic-diag`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(micStatus)
-  }).catch(() => {});
-}
-
-async function startWakeWordListener() {
-  if (listenStream) { if (!state.paused && listenCtx?.state === 'suspended') void listenCtx.resume().catch(() => {}); return; }
-  if (!navigator.mediaDevices?.getUserMedia) { micStatus.phase = 'no_media_devices'; pushMicDiag(); return; }
-  try {
-    micStatus.phase = 'requesting_mic'; pushMicDiag();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    listenStream = stream;
-    micStatus.trackLabel = stream.getAudioTracks()[0]?.label || 'default';
-    const ctx = new (window.AudioContext || window.webkitAudioContext)(); listenCtx = ctx;
-    if (!state.paused) await ctx.resume().catch(() => {});
-    micStatus.ctxState = ctx.state; micStatus.phase = 'listening'; pushMicDiag();
-
-    window.addEventListener('pointerdown', () => {
-      if (!state.paused && listenCtx?.state === 'suspended') {
-        void listenCtx.resume().then(() => { micStatus.ctxState = listenCtx.state; pushMicDiag(); }).catch(() => {});
-      }
-    }, { passive: true });
-
-    const src = ctx.createMediaStreamSource(stream);
-    const proc = ctx.createScriptProcessor(2048, 1, 1); listenProc = proc;
-    const muteGain = ctx.createGain(); muteGain.gain.value = 0;
-
-    let noiseFloor = 0.003, speaking = false, silenceStart = 0, speechStart = 0, preRoll = [], chunks = [], lastDiagAt = 0;
-
-    const flushClip = async (allChunks) => {
-      if (state.paused || hearBusy || state.voiceEnabled || state.busySpeaking) return;
-      const total = allChunks.reduce((a, b) => a + b.length, 0);
-      if (total < ctx.sampleRate * 0.28) return;
-      const merged = new Float32Array(total); let off = 0;
-      for (const ch of allChunks) { merged.set(ch, off); off += ch.length; }
-      const followUpActive = performance.now() < state.followUpUntil;
-      const nowClip = performance.now();
-      if (!followUpActive && state._lastHearSentAt && nowClip - state._lastHearSentAt < 2500) return;
-      state._lastHearSentAt = nowClip;
-      hearBusy = true; micStatus.clipsSent += 1; pushMicDiag();
-      const ctrl = new AbortController();
-      const abortTimer = setTimeout(() => ctrl.abort(), 11000);
-      try {
-        const resp = await fetch(`${API_BASE}/api/companion/hear`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ audio: encodeWav16k(merged, ctx.sampleRate), mimeType: 'audio/wav', history: state.history.slice(-8), followUpActive, speakerActive: Boolean(state.mediaAudio?.active) }),
-          signal: ctrl.signal
-        });
-        const data = await resp.json();
-        if (!data?.empty) applyBackendReply(data, data.transcript);
-      } catch {} finally { clearTimeout(abortTimer); hearBusy = false; }
-    };
-
-    proc.onaudioprocess = (e) => {
-      if (state.paused || state.voiceEnabled || hearBusy || state.busySpeaking) return;
-      const copy = new Float32Array(e.inputBuffer.getChannelData(0));
-      let sum = 0; for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
-      const rms = Math.sqrt(sum / copy.length), now = performance.now();
-      micStatus.lastRms = Number(rms.toFixed(5));
-      if (rms > micStatus.peakRms) micStatus.peakRms = Number(rms.toFixed(5));
-      micStatus.ctxState = ctx.state;
-      micStatus.noiseFloor = Number(noiseFloor.toFixed(5));
-      if (now - lastDiagAt > 2500) { lastDiagAt = now; pushMicDiag(); }
-
-      if (!speaking) {
-        if (rms < 0.024) noiseFloor = damp(noiseFloor, rms, 0.45, 0.05);
-        preRoll.push(copy); if (preRoll.length > 8) preRoll.shift();
-        const speakerLoud = Boolean(state.mediaAudio?.active) && performance.now() >= state.followUpUntil;
-        const startThresh = speakerLoud
-          ? Math.max(0.055, noiseFloor * 6.5)
-          : Math.max(0.026, noiseFloor * 4.2);
-        if (rms > startThresh) { speaking = true; speechStart = now; silenceStart = 0; chunks = [...preRoll]; preRoll = []; }
-      } else {
-        chunks.push(copy);
-        const overMax = now - speechStart > 3600;
-        const stopThresh = Math.max(0.014, noiseFloor * 2.5);
-        if (rms < stopThresh) {
-          if (!silenceStart) silenceStart = now;
-          if (now - silenceStart > 540 || overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
-        } else {
-          silenceStart = 0;
-          if (overMax) { speaking = false; const send = chunks; chunks = []; void flushClip(send); }
-        }
-      }
-    };
-    src.connect(proc); proc.connect(muteGain); muteGain.connect(ctx.destination);
-  } catch (err) {
-    micStatus.phase = 'mic_error'; micStatus.err = String(err?.message || err); pushMicDiag();
+const post = (url,body) => fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+let lastWarning=0;
+const listener=createListener({
+  encode:encodeWav16k,state,reply:applyBackendReply,
+  warning:message=>{ if(Date.now()-lastWarning>30000){lastWarning=Date.now();showBubble(message,'sad','',6000);} },
+  report:info=>void post('/api/companion/mic-diag',info).catch(()=>{}),
+  live:()=>liveWs?.readyState===1,
+  pcm:input=>{
+    const bytes=new Uint8Array(Int16Array.from(input,x=>clamp(Math.round(x*32767),-32768,32767)).buffer);
+    liveWs.send(JSON.stringify({audio:btoa(String.fromCharCode(...bytes))}));
   }
-}
+});
 
-// --- Optional Gemini Live Voice (OFF by default until asked!) ---
-let liveWs = null, audioCtx = null, voiceAnalyser = null, voiceDataBuf = null, nextPlayTime = 0, micStream = null;
-function stopVoice() {
-  state.voiceEnabled = false; state.busySpeaking = false;
-  try { liveWs?.close(); } catch {} liveWs = null;
-  try { micStream?.getTracks?.().forEach((t) => t.stop()); } catch {} micStream = null;
-  void fetch(`${API_BASE}/api/companion/state`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voiceEnabled: false }) }).catch(() => {});
+function speakReply(data) {
+  if (!data.speak || !state.voiceEnabled || !data.reply || data.wakeOnly || liveWs || !window.speechSynthesis) return;
+  const speech=window.speechSynthesis;
+  speech.cancel();
+  const u=new SpeechSynthesisUtterance(data.reply);
+  const local=speech.getVoices().filter(v=>v.localService);
+  u.voice=local.find(v=>v.name===localStorage.getItem('chibi_voice')) || local.find(v=>/^en/i.test(v.lang)) || null;
+  u.rate=Number(localStorage.getItem('chibi_speed')) || 1;
+  u.onstart=()=>{state.busySpeaking=true;};
+  u.onend=u.onerror=()=>{state.busySpeaking=false;};
+  speech.speak(u);
 }
-async function startVoice() {
-  stopVoice(); state.voiceEnabled = true;
-  void fetch(`${API_BASE}/api/companion/state`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ voiceEnabled: true }) }).catch(() => {});
+async function applySurface(data) {
+  if (data.privateTurn) stopLive();
+  if (data.surface==='settings') await invoke('open_settings');
+  if (data.workspace) await invoke('open_workspace',{request:data.workspace});
+  if (data.overlay) await invoke('set_overlay',data.overlay);
+  if (data.microphoneOff) {state.listenEnabled=false;listener.stop();stopLive();}
+  if (data.live === true) await startLive();
+  if (data.live === false || data.stopped || data.interrupted) stopLive();
+  if (data.stopped || data.interrupted) {window.speechSynthesis?.cancel(); state.followUpUntil=0;}
+  if (data.characterId && state.characterId!==data.characterId) location.reload();
+}
+async function emergencyStop() {
+  const busy=Boolean(state.busySpeaking || liveWs || performance.now()<state.followUpUntil);
+  window.speechSynthesis?.cancel(); stopLive(); state.followUpUntil=0;
+  const r=await post('/api/workspace/desktop/emergency-stop',{onlyIfActive:!busy,reason:'Global Escape'}).then(r=>r.json()).catch(()=>null);
+  if (r?.emergencyStopped) showBubble('Stopped. Say “Chibi, resume control”.','neutral','',4000);
+}
+function setVoice(enabled) {
+  state.voiceEnabled=enabled;
+  if(!enabled) {window.speechSynthesis?.cancel();stopLive();}
+  void post('/api/companion/state',{voiceEnabled:enabled});
+}
+let liveWs=null,audioCtx=null,voiceAnalyser=null,voiceDataBuf=null,nextPlayTime=0;
+const liveSources=new Set();
+function silenceLive() {
+  for(const s of liveSources) {try{s.stop();}catch{}}
+  liveSources.clear(); state.busySpeaking=false; nextPlayTime=audioCtx?.currentTime || 0;
+}
+function stopLive() {
+  if (!liveWs && !audioCtx) return;
+  silenceLive();liveWs?.close();liveWs=null;
+  audioCtx?.close().catch(()=>{});audioCtx=voiceAnalyser=voiceDataBuf=null;
+}
+async function startLive() {
+  if (!state.listenEnabled || state.paused || liveWs) return;
   try {
     const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/live`);
     liveWs = ws;
@@ -1722,13 +1672,16 @@ async function startVoice() {
       voiceAnalyser.connect(audioCtx.destination);
       voiceDataBuf = new Uint8Array(voiceAnalyser.frequencyBinCount);
     }
+    const sink=localStorage.getItem('chibi_output');
+    if (sink && audioCtx.setSinkId) await audioCtx.setSinkId(sink).catch(()=>{});
     await audioCtx.resume().catch(() => {});
     nextPlayTime = audioCtx.currentTime;
     ws.onmessage = (ev) => {
+      if (liveWs!==ws) return;
       try {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'status' && msg.status === 'connected') showBubble('Voice on! Talking now~ 🎤', 'happy', '🎤', 2800);
-        else if (msg.type === 'error') { showBubble(msg.error || 'Voice hiccuped.', 'sad', '💧', 4000); stopVoice(); }
+        else if (msg.type === 'error') { showBubble(msg.error || 'Voice hiccuped.', 'sad', '💧', 4000); stopLive(); }
         else if (msg.type === 'transcription' && msg.role === 'model' && msg.text) showBubble(msg.text.slice(0, 120), 'neutral', '🎤', 5200);
         else if (msg.type === 'audio' && msg.audio && audioCtx) {
           state.busySpeaking = true;
@@ -1738,33 +1691,20 @@ async function startVoice() {
           const buf = audioCtx.createBuffer(1, f32.length, Number(msg.sampleRate) || 24000); buf.copyToChannel(f32, 0);
           const s = audioCtx.createBufferSource(); s.buffer = buf;
           // Bright, cute youthful pitch lift (~+2.4 semitones) on top of Gemini's Leda voice!
-          s.playbackRate.value = 1.15;
+          s.playbackRate.value = Number(localStorage.getItem('chibi_speed')) || 1.05;
+          liveSources.add(s);
           s.connect(voiceAnalyser || audioCtx.destination);
           const dur = buf.duration / s.playbackRate.value;
           const st = Math.max(audioCtx.currentTime + 0.02, nextPlayTime); s.start(st); nextPlayTime = st + dur;
-          s.onended = () => { if (audioCtx && audioCtx.currentTime >= nextPlayTime - 0.05) state.busySpeaking = false; };
-        } else if (msg.type === 'interrupted') { nextPlayTime = audioCtx?.currentTime || 0; state.busySpeaking = false; }
+          s.onended = () => { liveSources.delete(s); if (audioCtx && audioCtx.currentTime >= nextPlayTime - 0.05) state.busySpeaking = false; };
+        } else if (msg.type === 'interrupted') silenceLive();
       } catch {}
     };
-    ws.onerror = () => stopVoice();
-    ws.onclose = () => { if (liveWs === ws) { liveWs = null; state.voiceEnabled = false; state.busySpeaking = false; } };
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1, sampleRate: 16000 } });
-      micStream = stream;
-      const mc = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 16000 });
-      const sr = mc.createMediaStreamSource(stream), pr = mc.createScriptProcessor(2048, 1, 1);
-      sr.connect(pr); pr.connect(mc.destination);
-      pr.onaudioprocess = (e) => {
-        if (ws.readyState !== 1 || state.paused) return;
-        const inp = e.inputBuffer.getChannelData(0), out = new Int16Array(inp.length);
-        for (let k = 0; k < inp.length; k++) out[k] = clamp(Math.round(inp[k] * 32767), -32768, 32767);
-        const u8 = new Uint8Array(out.buffer); let bin = ''; for (let k = 0; k < u8.length; k++) bin += String.fromCharCode(u8[k]);
-        ws.send(JSON.stringify({ audio: btoa(bin) }));
-      };
-    } catch {}
-  } catch { stopVoice(); }
+    ws.onerror=ws.onclose=()=>{if(liveWs===ws)stopLive();};
+  } catch {stopLive();}
 }
 
+// Keep the native microphone and live stream in sync with pause state.
 // --- Fullscreen / Game Auto-Pause (0% GPU / CPU / Mic!) ---
 let rafId = null, pauseWatchdog = null;
 function setFullscreenPaused(paused) {
@@ -1772,8 +1712,7 @@ function setFullscreenPaused(paused) {
   state.paused = paused;
   if (paused) {
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
-    if (listenCtx?.state === 'running') void listenCtx.suspend().catch(() => {});
-    if (audioCtx?.state === 'running') void audioCtx.suspend().catch(() => {});
+    listener.stop();stopLive();window.speechSynthesis?.cancel();
     bubbleEl.classList.add('is-hidden');
     closeMenu(); closeChat();
     if (!pauseWatchdog) {
@@ -1786,8 +1725,7 @@ function setFullscreenPaused(paused) {
     }
   } else {
     if (pauseWatchdog) { clearInterval(pauseWatchdog); pauseWatchdog = null; }
-    if (listenCtx?.state === 'suspended') void listenCtx.resume().catch(() => {});
-    if (audioCtx?.state === 'suspended') void audioCtx.resume().catch(() => {});
+    void syncSettings();
     lastFrameMs = performance.now();
     reportHitRects(true);
     if (rafId === null) rafId = requestAnimationFrame(animate);
@@ -1815,7 +1753,9 @@ function openMenu(clientX, clientY) {
   for (const item of [
     ['💬 Chat', () => openChat()],
     'size',
-    [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => (state.voiceEnabled ? stopVoice() : startVoice())],
+    [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => setVoice(!state.voiceEnabled)],
+    ['AI Workspace',()=>invoke('open_workspace',{request:null})],
+    [liveWs?'End Gemini Live':'Gemini Live',()=>liveWs?stopLive():state.listenEnabled?startLive():invoke('open_settings')],
     'hr',
     ['⚙️ Settings', () => invoke('open_settings')],
     ['❌ Quit', () => invoke('quit_app')]
@@ -2211,6 +2151,12 @@ async function pollMedia() {
       if (m.audio.beatSeq !== state.lastBeatSeq) {
         state.lastBeatSeq = m.audio.beatSeq;
         state.beatPulse = 1.0;
+        // Ease the strongest part of each step toward actual loopback onsets.
+        if(m.audio.active && m.audio.beatAge<350) {
+          const target=1.75 + (m.audio.beatAge/1000)*(m.audio.bpm/60)*Math.PI*2;
+          const delta=target-state.beatPhase;
+          state.beatPhase+=clamp(Math.atan2(Math.sin(delta),Math.cos(delta))*.3,-.38,.38);
+        }
         state.beatCount += 1;
         if (state.mediaKind === 'video' && (m.audio.energy || 0) > 0.52) {
           state.videoSpikeUntil = performance.now() + 900;
@@ -3798,6 +3744,7 @@ function animate(nowMs) {
     mouthTarget = clamp(0.10 + syl * 0.85, 0, 1.0);
   }
   state.mouthOpenAmount = damp(state.mouthOpenAmount, mouthTarget, mouthTarget > state.mouthOpenAmount ? 22 : 14, dt);
+  mochi?.update(nowMs,state.mouthOpenAmount,state.mood);
   if (mouthGroup) {
     if (state.mouthOpenAmount < 0.06) {
       mouthGroup.visible = false;
@@ -3849,6 +3796,7 @@ async function restoreIconsNow() {
 
 // --- Toy Control & Verification API ---
 window.__kira = {
+  emergencyStop,
   bones: () => Object.keys(bonesByName),
   setJoint: (name, rx = 0, ry = 0, rz = 0) => { toyOverrides[name] = [rx, ry, rz]; },
   pose: (map) => { Object.assign(toyOverrides, map); },
@@ -3959,7 +3907,7 @@ window.__kira = {
     kbVisible: keyboard3D.visible,
     chairVisible: chair3D.visible,
     anchorHwnd: state.anchorHwnd,
-    chibiReady
+    chibiReady, characterId:state.characterId, listening:state.listenEnabled
   })
 };
 
@@ -3971,7 +3919,7 @@ window.__kira = {
   pushWindowPos(true); reportHitRects(true);
   void loadChibiModel();
   void pollWindows();
-  void startWakeWordListener();
+  void listener.start();
   // Save original desktop icon positions once on boot (never overwrites existing baseline!)
   void fetch(`${API_BASE}/api/companion/icons/snapshot`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ force: false }) }).catch(() => {});
   rafId = requestAnimationFrame(animate);

@@ -1,0 +1,7 @@
+{
+  "identifier": "workspace",
+  "description": "Limited workspace bridge",
+  "windows": ["workspace"],
+  "remote": { "urls": ["http://127.0.0.1:47230/workspace.html*"] },
+  "permissions": ["allow-workspace"]
+}

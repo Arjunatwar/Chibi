@@ -58,18 +58,20 @@
     const nextText = document.getElementById('nextText');
     const stopBtn = document.getElementById('stopBtn');
 
+    const native=new URLSearchParams(location.search).has('native');
+    if(native) stopBtn.hidden=true;
     function render(state) {
       taskText.textContent = state.currentTask || state.status || 'Chibi Overlay Ready';
-      nextText.textContent = state.nextAction ? ('Next: ' + state.nextAction) : (state.paused ? 'Paused' : 'Monitoring active');
+      nextText.textContent = state.nextAction ? ('Next: ' + state.nextAction) : (state.paused ? 'Stopped' : 'Esc stops active work');
       hud.classList.toggle('paused', Boolean(state.paused));
       layer.innerHTML = '';
       for (const h of (state.highlights || [])) {
         const d = document.createElement('div');
         d.className = 'hl-box';
-        d.style.left = h.x + 'px';
-        d.style.top = h.y + 'px';
-        d.style.width = h.w + 'px';
-        d.style.height = h.h + 'px';
+        const scale=native && h.physical ? devicePixelRatio : 1;
+        d.style.left=(h.x/scale-(native && h.physical?window.screenX:0))+'px';
+        d.style.top=(h.y/scale-(native && h.physical?window.screenY:0))+'px';
+        d.style.width=h.w/scale+'px'; d.style.height=h.h/scale+'px';
         if (h.label) {
           const lb = document.createElement('div');
           lb.className = 'hl-label';

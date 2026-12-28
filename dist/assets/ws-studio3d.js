@@ -12,8 +12,8 @@ export async function mountStudio3D(root, { api, toast }) {
           <textarea id="s3d-prompt" rows="3" placeholder="e.g. Low-poly ceramic desk lamp with warm brass trim"></textarea>
         </div>
         <div class="ws-row">
-          <select id="s3d-format"><option value="glb">GLB</option><option value="gltf">GLTF</option><option value="obj">OBJ</option></select>
-          <button class="ws-btn ws-btn-primary" id="s3d-gen" type="button">Generate 3D</button>
+          <input type="file" id="s3d-ref" accept="image/jpeg,image/png,image/webp" aria-label="Optional reference image">
+                    <button class="ws-btn ws-btn-primary" id="s3d-gen" type="button">Generate 3D</button>
         </div>
         <hr style="border:none;border-top:1px solid var(--border);margin:4px 0;" />
         <h2>Viewport Controls</h2>
@@ -97,14 +97,14 @@ export async function mountStudio3D(root, { api, toast }) {
     camera.lookAt(0, 1.0, 0);
   }
   updateCam();
-  renderer.domElement.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
-  window.addEventListener('pointermove', (e) => {
+  renderer.domElement.addEventListener('pointerdown', (e) => { renderer.domElement.setPointerCapture(e.pointerId); dragging = true; lx = e.clientX; ly = e.clientY; });
+  renderer.domElement.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     yaw -= (e.clientX - lx) * 0.008;
     pitch = Math.max(-0.4, Math.min(1.4, pitch + (e.clientY - ly) * 0.008));
     lx = e.clientX; ly = e.clientY; updateCam();
   });
-  window.addEventListener('pointerup', () => { dragging = false; });
+  renderer.domElement.addEventListener('pointerup', () => { dragging = false; });
   renderer.domElement.addEventListener('wheel', (e) => {
     e.preventDefault();
     radius = Math.max(1.8, Math.min(12, radius + e.deltaY * 0.003));
@@ -114,7 +114,7 @@ export async function mountStudio3D(root, { api, toast }) {
   // Clean animation loop disposed when tab changes
   let raf = 0;
   function loop() {
-    if (!document.body.contains(wrap)) { ro.disconnect(); renderer.dispose(); return; }
+    if (!document.body.contains(wrap)) { ro.disconnect(); scene.traverse(o=>{o.geometry?.dispose();o.material?.dispose?.();}); renderer.dispose();renderer.forceContextLoss();return; }
     raf = requestAnimationFrame(loop);
     if (activeMesh && !dragging) activeMesh.rotation.y += 0.005;
     renderer.render(scene, camera);
@@ -132,7 +132,9 @@ export async function mountStudio3D(root, { api, toast }) {
   root.querySelector('#s3d-file').addEventListener('change', async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const text = await f.text();
+    displayObj(await f.text(),f.name);
+  });
+  function displayObj(text,name) {
     const verts = []; const pos = [];
     for (const line of text.split(/\r?\n/)) {
       const p = line.trim().split(/\s+/);
@@ -150,13 +152,16 @@ export async function mountStudio3D(root, { api, toast }) {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.computeVertexNormals();
-    geo.center();
+    geo.center(); geo.computeBoundingBox();
+    const size=geo.boundingBox.getSize(new THREE.Vector3());
+    const scale=1.95/Math.max(.001,size.x,size.y,size.z);
+    geo.scale(scale,scale,scale);
     if (activeMesh) { scene.remove(activeMesh); activeMesh.geometry?.dispose?.(); }
     activeMesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.15, wireframe: wire }));
     activeMesh.position.y = 1.0;
     scene.add(activeMesh);
-    msgEl.textContent = `Loaded ${f.name} (${Math.round(pos.length / 9)} triangles).`;
-  });
+    msgEl.textContent = 'Loaded '+name+' ('+Math.round(pos.length/9)+' triangles).';
+  }
 
   // Real OBJ exporter for current viewport mesh
   root.querySelector('#s3d-export-obj').addEventListener('click', () => {
@@ -185,16 +190,19 @@ export async function mountStudio3D(root, { api, toast }) {
   // Honest provider capabilities & generation call
   const caps = await api('/api/workspace/studios/capabilities');
   const list = caps['3d'] || [];
-  root.querySelector('#s3d-caps').textContent = list.length
-    ? `Configured providers: ${list.map((p) => p.displayName).join(', ')}`
-    : 'No 3D API provider configured yet. Add an endpoint with capability "3d" in Models, or drop a local .OBJ file.';
-
+  root.querySelector('#s3d-caps').textContent='Gemini creates low-poly OBJ geometry from text or a reference image. '+(list[0]?.configured?'':'Add your Gemini key in Settings.');
   root.querySelector('#s3d-gen').addEventListener('click', async () => {
     const prompt = root.querySelector('#s3d-prompt').value.trim();
-    const format = root.querySelector('#s3d-format').value;
     if (!prompt) { toast('Enter a 3D prompt first.'); return; }
-    const r = await api('/api/workspace/studios/3d', { method: 'POST', body: JSON.stringify({ prompt, format }) });
-    msgEl.textContent = r.ok ? `Submitted 3D job: ${r.outputUrl || 'queued'}` : r.error;
-    toast(r.ok ? '3D job submitted' : '3D provider not configured');
+    const file=root.querySelector('#s3d-ref').files[0];
+    if (file?.size>2600000) return toast('Choose an image under 2.6 MB.');
+    const references=file?[{mime_type:file.type,data:await new Promise((resolve,reject)=>{
+      const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]); r.onerror=reject;r.readAsDataURL(file);
+    })}]:[];
+    msgEl.textContent='Generating geometry…';
+    const r = await api('/api/workspace/studios/3d', { method:'POST', body:JSON.stringify({prompt,references}) });
+    if (r.ok && r.outputUrl) displayObj(await (await fetch(r.outputUrl)).text(),'Gemini OBJ');
+    else msgEl.textContent=r.error;
+    toast(r.ok?'Mesh ready.':'Generation failed.');
   });
 }

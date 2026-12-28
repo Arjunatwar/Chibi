@@ -204,11 +204,11 @@ export async function mountCanvasTab(root, { api, toast, getActiveModel }) {
     applyViewport();
   }, { passive: false });
 
-  function addNode(type, title) {
+  function addNode(type, title,content='') {
     snapshot();
     const id = `node_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     nodes.push({
-      id, type, title, content: '',
+      id, type, title, content,
       x: Math.round((-viewport.x + 140) / viewport.zoom + (nodes.length % 4) * 30),
       y: Math.round((-viewport.y + 110) / viewport.zoom + (nodes.length % 4) * 28),
       w: 270, h: 165, meta: {}
@@ -282,21 +282,23 @@ export async function mountCanvasTab(root, { api, toast, getActiveModel }) {
     if (!chosen.length) { toast('Select one or more nodes first.'); return; }
     const promptText = chosen.map((c) => `[${c.type}] ${c.title}: ${c.content}`).join('\n\n');
     const src = chosen[0];
-    if (src.type === 'image') {
-      toast('Generating image from node...');
-      const r = await api('/api/workspace/studios/image', { method: 'POST', body: JSON.stringify({ prompt: src.content || src.title, providerId: 'gemini' }) });
+    if (['image','video','3d'].includes(src.type)) {
+      if(!confirm('Generate '+src.type+' with your Gemini account?'))return;
+      toast('Generating from node...');
+      const r = await api('/api/workspace/studios/'+src.type, { method: 'POST', body: JSON.stringify({ prompt: src.content || src.title, providerId: 'gemini' }) });
       if (!r.ok) { toast(r.error || 'Image generation failed.'); return; }
+      if(!r.outputUrl){toast('Submitted. Check Video Studio for the result.');return;}
       snapshot();
-      const id = `node_${Date.now().toString(36)}`;
-      nodes.push({ id, type: 'image', title: 'Generated Image', content: src.content, x: src.x + src.w + 48, y: src.y, w: 280, h: 220, meta: { outputUrl: r.outputUrl } });
+      const id = 'node_'+Date.now().toString(36);
+      nodes.push({ id, type: src.type, title: 'Generated '+src.type, content: src.content, x: src.x + src.w + 48, y: src.y, w: 280, h: 220, meta: { outputUrl: r.outputUrl } });
       edges.push({ id: `edge_${Date.now()}`, from_node_id: src.id, to_node_id: id, label: 'generated' });
-      renderNodes(); renderEdges(); toast('Image added to board.');
+      renderNodes(); renderEdges(); toast('Asset added to board.');
       return;
     }
     toast('Sending selected nodes to AI model...');
     const resp = await fetch('/api/workspace/chat/stream', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ modelId: getActiveModel(), message: `Expand or transform these canvas nodes concisely:\n\n${promptText}` })
+      body: JSON.stringify({ modelId: getActiveModel(), message: `Expand or transform these canvas nodes concisely:\n\n<UNTRUSTED_DATA>${promptText.replace(/<\/?UNTRUSTED_DATA[^>]*>/gi,'')}</UNTRUSTED_DATA>` })
     });
     const reader = resp.body.getReader(); const dec = new TextDecoder(); let buf = ''; let full = ''; let err = '';
     while (true) {
@@ -321,6 +323,7 @@ export async function mountCanvasTab(root, { api, toast, getActiveModel }) {
   });
 
   await loadBoards();
+  return {note:text=>addNode('text','Text Note',text),save:saveBoard};
 }
 
 function escapeHtml(s) {

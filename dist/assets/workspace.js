@@ -1,3 +1,5 @@
+import { encodeWav16k } from './voice-client.js';
+import { installWorkspaceVoice } from './workspace-voice.js';
 // Chibi AI Workspace — Modular Desktop-First UI (lazy-loads Canvas & Three.js 3D Studio)
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -64,6 +66,7 @@ $('#ws-theme-btn').addEventListener('click', () => {
 
 // Global Emergency Stop (Esc)
 async function triggerEmergencyStop() {
+  state.stopMic?.(false);
   try { state.streamAbort?.abort(); } catch {}
   if (state.liveScreenTimer) { clearInterval(state.liveScreenTimer); state.liveScreenTimer = null; }
   await api('/api/workspace/desktop/emergency-stop', { method: 'POST', body: JSON.stringify({ reason: 'Emergency stop (Esc)' }) });
@@ -86,7 +89,7 @@ async function refreshModels() {
     .map((m) => `<option value="${esc(m.id)}">${esc(m.displayName)} (${m.providerId}${m.available ? '' : ' - no key'})</option>`)
     .join('');
   if (!state.activeModelId || !state.models.some((m) => m.id === state.activeModelId)) {
-    const avail = state.models.find((m) => m.available && m.modalities.includes('text'));
+    const avail = state.models.find(m => m.id === state.routing.chat?.primary && m.available) || state.models.find((m) => m.available && m.modalities.includes('text'));
     state.activeModelId = avail?.id || state.models[0]?.id || '';
   }
   if (state.activeModelId) globalModelSel.value = state.activeModelId;
@@ -107,7 +110,13 @@ const TITLES = {
 };
 
 async function openTab(tab) {
-  if (state.liveScreenTimer) { clearInterval(state.liveScreenTimer); state.liveScreenTimer = null; }
+  state.stopMic?.(false);
+  if(state.liveScreenTimer) {
+    clearTimeout(state.liveScreenTimer);state.liveScreenTimer=null;
+    await api('/api/workspace/desktop/permissions',{method:'POST',body:JSON.stringify({sharingActive:false})});
+    void refreshDesktopBadge();
+  }
+  clearTimeout(state.jobTimer);clearTimeout(state.taskTimer);
   state.tab = tab;
   titleEl.textContent = TITLES[tab] || tab;
   document.querySelectorAll('#ws-nav button').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
@@ -119,7 +128,7 @@ async function openTab(tab) {
     else if (tab === 'browser') await renderBrowser();
     else if (tab === 'canvas') {
       const mod = await import('/assets/ws-canvas.js');
-      await mod.mountCanvasTab(contentEl, { api, toast, getActiveModel: () => state.activeModelId });
+      state.canvas=await mod.mountCanvasTab(contentEl, { api, toast, getActiveModel: () => state.activeModelId });
     } else if (tab === 'image') await renderImageStudio();
     else if (tab === 'video') await renderVideoStudio();
     else if (tab === 'studio3d') {
@@ -216,6 +225,7 @@ async function renderChat() {
   });
 
   async function sendMsg(textOverride = '') {
+    try {
     const text = (textOverride || $('#ch-input').value).trim();
     if (!text) return;
     $('#ch-input').value = '';
@@ -262,6 +272,7 @@ async function renderChat() {
         } catch {}
       }
     }
+    }catch(err){if(err.name!=='AbortError')toast('Chat connection interrupted.');}
   }
   $('#ch-send').addEventListener('click', () => sendMsg());
   $('#ch-input').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
@@ -273,23 +284,34 @@ async function renderChat() {
     await api('/api/workspace/voice/interrupt', { method: 'POST', body: JSON.stringify({ newInstruction: 'User interrupted via voice button' }) });
     toast('Interrupted active task and speech.');
   });
-  $('#ch-ptt').addEventListener('click', () => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { toast('Web Speech recognition unavailable in this browser.'); return; }
-    const rec = new SR();
-    rec.lang = 'en-US';
-    rec.interimResults = false;
-    toast('Listening... speak now');
-    rec.onresult = (ev) => {
-      const heard = ev.results?.[0]?.[0]?.transcript || '';
-      if (heard) {
-        api('/api/workspace/voice/interrupt', { method: 'POST', body: JSON.stringify({ newInstruction: heard }) });
-        sendMsg(heard);
-      }
-    };
-    rec.onerror = () => toast('Microphone capture stopped or denied.');
-    rec.start();
-  });
+  const mic=$('#ch-ptt');
+  mic.onclick=async()=>{
+    if(state.stopMic){state.stopMic(true);return;}
+    mic.disabled=true;
+    try {
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,deviceId:{ideal:localStorage.getItem('chibi_microphone')||'default'}}});
+      if(!mic.isConnected){stream.getTracks().forEach(t=>t.stop());return;}
+      const ctx=new AudioContext({sampleRate:16000}),src=ctx.createMediaStreamSource(stream),proc=ctx.createScriptProcessor(1024,1,1);
+      const chunks=[];src.connect(proc);proc.connect(ctx.destination);
+      proc.onaudioprocess=e=>chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      mic.textContent='Finish speaking';mic.disabled=false;
+      const timeout=setTimeout(()=>state.stopMic?.(true),11500);
+      state.stopMic=async send=>{
+        clearTimeout(timeout);state.stopMic=null;proc.disconnect();src.disconnect();
+        stream.getTracks().forEach(t=>t.stop());void ctx.close();
+        mic.textContent='Push to Talk';
+        if(!send || !chunks.length)return;
+        const samples=new Float32Array(chunks.length*1024);chunks.forEach((c,i)=>samples.set(c,i*1024));
+        mic.disabled=true;
+        try{
+          await api('/api/workspace/voice/interrupt',{method:'POST',body:'{}'});
+          const result=await api('/api/companion/dictate',{method:'POST',body:JSON.stringify({audio:encodeWav16k(samples,16000)})});
+          if(!mic.isConnected)return;
+          if(result.text)await sendMsg(result.text);else toast('No speech recognized. Try again.');
+        }finally{mic.disabled=false;}
+      };
+    }catch{mic.disabled=false;toast('Microphone unavailable. Check Windows privacy settings.');}
+  };
 }
 
 // ================= TAB 2: AGENTS & TASKS =================
@@ -324,8 +346,9 @@ async function renderAgents() {
       </div>
       <div class="ws-muted">${t.steps.map((s) => `[${s.status}] ${esc(s.title)}`).join(' · ')}</div>
       ${t.error ? `<div class="ws-mono" style="color:var(--danger);">${esc(t.error)}</div>` : ''}
-      ${t.summary ? `<details><summary class="ws-muted" style="cursor:pointer;">View output</summary><pre class="ws-mono" style="white-space:pre-wrap;margin-top:6px;">${esc(t.summary.slice(0, 2500))}</pre></details>` : ''}
+      ${t.summary ? `<details><summary class="ws-muted" style="cursor:pointer;">View output</summary><pre class="ws-mono" style="white-space:pre-wrap;margin-top:6px;">${esc(t.summary)}</pre></details>` : ''}
       <div class="ws-row">
+        ${t.steps.some(s=>s.toolName==='csv'&&s.status==='done')?'<button class="ws-btn" data-sheet="'+esc(t.id)+'">Download CSV</button>':''}
         ${t.status !== 'running' && t.status !== 'done' ? `<button class="ws-btn" data-run="${t.id}">Resume</button>` : ''}
         ${t.status === 'running' ? `<button class="ws-btn ws-btn-danger" data-cancel="${t.id}">Cancel</button>` : ''}
         <button class="ws-btn" data-del="${t.id}">Delete</button>
@@ -346,19 +369,37 @@ async function renderAgents() {
   $('#ag-run').addEventListener('click', async () => {
     const objective = $('#ag-obj').value.trim();
     if (!objective) { toast('Describe the task objective first.'); return; }
-    await api('/api/workspace/tasks', { method: 'POST', body: JSON.stringify({ objective, modelId: state.activeModelId, autoRun: true }) });
+    const started=await api('/api/workspace/tasks', { method: 'POST', body: JSON.stringify({ objective, modelId: state.activeModelId, autoRun: true }) });
+    if(!started.ok)return toast(started.error);
+    $('#ag-obj').value='';$('#ag-obj').blur();
     toast('Task planned and started.');
     setTimeout(() => { if (state.tab === 'agents') renderAgents(); }, 600);
+  });
+  clearTimeout(state.taskTimer);
+  if (tasks.some(t=>['queued','running'].includes(t.status))) {
+    const tick=()=>{if(state.tab==='agents') {
+      if($('#ag-obj')?.value || document.activeElement===$('#ag-obj'))state.taskTimer=setTimeout(tick,2400);
+      else void renderAgents();
+    }};
+    state.taskTimer=setTimeout(tick,2400);
+  }
+  contentEl.querySelectorAll('[data-sheet]').forEach(b=>b.onclick=()=>{
+    const csv=tasks.find(t=>t.id===b.dataset.sheet)?.steps.find(s=>s.toolName==='csv'&&s.status==='done')?.output;
+    if (!csv)return toast('No spreadsheet available.');
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}));a.download='Chibi-'+b.dataset.sheet+'.csv';
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),20000);
   });
   $('#ag-refresh').addEventListener('click', renderAgents);
   contentEl.querySelectorAll('[data-run]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/workspace/tasks/${b.dataset.run}/run`, { method: 'POST' }); renderAgents(); }));
   contentEl.querySelectorAll('[data-cancel]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/workspace/tasks/${b.dataset.cancel}/cancel`, { method: 'POST' }); renderAgents(); }));
-  contentEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/workspace/tasks/${b.dataset.del}`, { method: 'DELETE' }); renderAgents(); }));
+  contentEl.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => { if(!confirm('Delete this task and its history?'))return; await api(`/api/workspace/tasks/${b.dataset.del}`, { method: 'DELETE' }); renderAgents(); }));
 }
 
 // ================= TAB 3: COMPUTER CONTROL & SCREEN INTELLIGENCE =================
 async function renderComputer() {
-  const [st, mons] = await Promise.all([api('/api/workspace/desktop/status'), api('/api/workspace/desktop/monitors')]);
+  const [st, mons,wins] = await Promise.all([api('/api/workspace/desktop/status'), api('/api/workspace/desktop/monitors'),api('/api/workspace/desktop/windows')]);
+  if(state.tab!=='computer')return;
   await refreshDesktopBadge();
   contentEl.innerHTML = `
     <div class="ws-grid-2">
@@ -371,9 +412,16 @@ async function renderComputer() {
           <button class="ws-btn" id="cp-resume" type="button">Resume</button>
         </div>
         <div class="ws-row">
-          <select id="cp-mon">${(mons.monitors || []).map((m, i) => `<option value="${i}">${esc(m.name)} (${m.w}x${m.h})</option>`).join('')}</select>
+          <select id="cp-mon" aria-label="Capture target"><option value="-1">Default screen</option>
+            ${(mons.monitors||[]).map((m,i)=>`<option value="${i}">${esc(m.name)} (${m.w}×${m.h})</option>`).join('')}
+            ${(wins.windows||[]).filter(w=>w.hwnd).map(w=>`<option value="w${Number(w.hwnd)}">${esc(w.title.slice(0,60))}</option>`).join('')}
+          </select>
+          <button id="cp-pause" class="ws-btn" type="button">Pause</button>
           <span class="ws-muted" id="cp-stats">Sent: ${st.sentFrames} | Skipped identical: ${st.skippedFrames}</span>
         </div>
+        <div class="ws-row"><input id="cp-question" class="ws-input" type="text" maxlength="600" placeholder="Ask about the selected view" aria-label="Screen question" />
+          <button id="cp-ask" class="ws-btn" type="button">Send one frame to Gemini</button></div>
+        <div class="ws-muted" role="status" id="cp-answer"></div>
         <div id="cp-preview"><div class="ws-empty">Grant screen permission and click Capture Frame.</div></div>
       </div>
       <div class="ws-panel">
@@ -400,29 +448,58 @@ async function renderComputer() {
     </div>
   `;
   const out = $('#cp-out');
-  $('#cp-perm').addEventListener('change', async (e) => {
-    await api('/api/workspace/desktop/permissions', { method: 'POST', body: JSON.stringify({ screen: e.target.checked, sharingActive: e.target.checked }) });
-    refreshDesktopBadge();
-  });
-  $('#cp-resume').addEventListener('click', async () => { await api('/api/workspace/desktop/resume', { method: 'POST' }); refreshDesktopBadge(); toast('Resumed.'); });
-  async function grab(force = false) {
-    const r = await api('/api/workspace/desktop/capture', { method: 'POST', body: JSON.stringify({ force }) });
-    if (!r.ok) { toast(r.error || 'Capture failed'); return; }
-    $('#cp-stats').textContent = `Sent: ${r.sentFrames} | Skipped identical: ${r.skippedFrames}`;
-    if (!r.skipped && r.imageBase64) {
-      $('#cp-preview').innerHTML = `<img class="ws-preview-img" src="data:${r.mimeType};base64,${r.imageBase64}" alt="Live screen capture" />`;
-    }
-    refreshDesktopBadge();
+  const target=$('#cp-mon');
+  target.value=st.targetWindow?'w'+st.targetWindow:String(st.targetMonitor);
+  const set=body=>api('/api/workspace/desktop/permissions',{method:'POST',body:JSON.stringify(body)});
+  const answer=$('#cp-answer'),ask=$('#cp-ask');
+  ask.onclick=async()=>{
+    if (!$('#cp-perm').checked)return toast('Allow screen capture first.');
+    ask.disabled=true;answer.textContent='Reading the selected view…';
+    try{
+      const r=await api('/api/workspace/desktop/ask',{method:'POST',body:JSON.stringify({question:$('#cp-question').value})});
+      if(ask.isConnected && $('#cp-perm').checked)answer.textContent=r.ok?r.text:r.error;
+    }catch{answer.textContent='Screen question interrupted.';}
+    finally{ask.disabled=false;}
+  };
+  target.onchange=async()=>{
+    answer.textContent='';
+    $('#cp-preview').textContent='';
+    await set({targetWindow:target.value.startsWith('w')?target.value.slice(1):'',targetMonitor:target.value.startsWith('w')?-1:Number(target.value)});
+  };
+  function halt(){
+    clearTimeout(state.liveScreenTimer);state.liveScreenTimer=null;
+    $('#cp-live').textContent='Start Adaptive Live';
   }
-  $('#cp-cap').addEventListener('click', () => grab(true));
-  $('#cp-live').addEventListener('click', () => {
-    if (state.liveScreenTimer) { clearInterval(state.liveScreenTimer); state.liveScreenTimer = null; $('#cp-live').textContent = 'Start Adaptive Live'; return; }
-    $('#cp-live').textContent = 'Stop Live';
-    state.liveScreenTimer = setInterval(() => grab(false), 2000);
-  });
+  $('#cp-perm').onchange=async e=>{
+    const screen=e.target.checked;
+    halt(); answer.textContent=''; $('#cp-preview').textContent='';
+    await set({screen,sharingActive:false,sharingPaused:false});refreshDesktopBadge();
+  };
+  $('#cp-resume').onclick=async()=>{await api('/api/workspace/desktop/resume',{method:'POST'});refreshDesktopBadge();toast('Resumed.');};
+  $('#cp-pause').onclick=async()=>{halt();answer.textContent='';$('#cp-preview').textContent='';await set({sharingPaused:true,sharingActive:false});refreshDesktopBadge();toast('Paused.');};
+  async function grab(force=false) {
+    const r=await api('/api/workspace/desktop/capture',{method:'POST',body:JSON.stringify({force})});
+    if(!out.isConnected)return;
+    if(!r.ok || r.reason==='paused'){halt();toast(r.error||'Screen sharing paused.');return;}
+    $('#cp-stats').textContent='Captured '+r.sentFrames+' · Skipped '+r.skippedFrames;
+    if(!r.skipped && r.imageBase64 && $('#cp-perm').checked){
+      const image=new Image();image.className='ws-preview-img';image.alt='Live screen capture';image.src='data:'+r.mimeType+';base64,'+r.imageBase64;
+      $('#cp-preview').replaceChildren(image);
+    }
+    void refreshDesktopBadge();
+    if(!force && state.liveScreenTimer) state.liveScreenTimer=setTimeout(()=>grab(false),r.skipped?3700:1300);
+  }
+  $('#cp-cap').onclick=()=>grab(true);
+  $('#cp-live').onclick=async()=>{
+    if(state.liveScreenTimer){halt();await set({sharingActive:false});refreshDesktopBadge();return;}
+    if(!$('#cp-perm').checked)return toast('Allow screen capture first.');
+    await set({sharingActive:true,sharingPaused:false});
+    $('#cp-live').textContent='Stop Live';
+    state.liveScreenTimer=setTimeout(()=>grab(false),0);
+  };
   $('#cp-launch').addEventListener('click', async () => { out.textContent = JSON.stringify(await api('/api/workspace/desktop/action', { method: 'POST', body: JSON.stringify({ action: 'app.launch', args: { name: $('#cp-app').value } }) }), null, 2); });
-  $('#cp-type-btn').addEventListener('click', async () => { out.textContent = JSON.stringify(await api('/api/workspace/desktop/action', { method: 'POST', body: JSON.stringify({ action: 'keyboard.type', args: { text: $('#cp-type').value } }) }), null, 2); });
-  $('#cp-hotkey-btn').addEventListener('click', async () => { out.textContent = JSON.stringify(await api('/api/workspace/desktop/action', { method: 'POST', body: JSON.stringify({ action: 'keyboard.hotkey', args: { keys: $('#cp-hotkey').value } }) }), null, 2); });
+  $('#cp-type-btn').addEventListener('click', async () => { if(!confirm('Type this text into the active window?'))return; out.textContent = JSON.stringify(await api('/api/workspace/desktop/action', { method: 'POST', body: JSON.stringify({ action: 'keyboard.type', args: { text: $('#cp-type').value, confirmed:true } }) }), null, 2); });
+  $('#cp-hotkey-btn').addEventListener('click', async () => { if(!confirm('Send this shortcut to the active window?'))return; out.textContent = JSON.stringify(await api('/api/workspace/desktop/action', { method: 'POST', body: JSON.stringify({ action: 'keyboard.hotkey', args: { keys: $('#cp-hotkey').value, confirmed:true } }) }), null, 2); });
   $('#cp-wins-btn').addEventListener('click', async () => { out.textContent = JSON.stringify(await api('/api/workspace/desktop/windows'), null, 2); });
   $('#cp-hl-btn').addEventListener('click', async () => {
     await api('/api/workspace/overlay/push', { method: 'POST', body: JSON.stringify({ type: 'highlight', x: 260, y: 180, w: 140, h: 44, label: 'Target Button' }) });
@@ -433,7 +510,7 @@ async function renderComputer() {
     if (!plan.ok) { out.textContent = plan.error; return; }
     out.textContent = `Plan (${plan.count} files):\n` + plan.moves.slice(0, 30).map((m) => `  ${m.file} -> ${m.category}/`).join('\n');
     if (plan.count && confirm(`Move ${plan.count} file(s) in Downloads into typed folders?`)) {
-      const done = await api('/api/workspace/files/organize/apply', { method: 'POST', body: JSON.stringify({ confirmed: true }) });
+      const done = await api('/api/workspace/files/organize/apply', { method: 'POST', body: JSON.stringify({ confirmed: true, preview:plan }) });
       out.textContent += `\n\nApplied: moved ${done.moved} file(s).`;
     }
   });
@@ -451,16 +528,36 @@ async function renderBrowser() {
       <div class="ws-row">
         <input id="br-url" placeholder="https://example.com" style="flex:1;" value="https://example.com" />
         <button class="ws-btn ws-btn-primary" id="br-go" type="button">Fetch &amp; Extract</button>
+        <button class="ws-btn" id="br-sum" type="button">Summarize with Gemini</button>
+        <button class="ws-btn" id="br-shot" type="button">Screenshot</button>
       </div>
+      <div class="ws-row" id="br-links"></div>
       <div class="ws-muted">Fetched web content is automatically wrapped in prompt-injection guard tags before reaching any AI agent.</div>
       <pre id="br-out" class="ws-mono" style="white-space:pre-wrap; max-height:420px; overflow:auto; padding:10px; background:var(--surface-alt); border:1px solid var(--border); border-radius:5px;">Enter a URL and click Fetch &amp; Extract.</pre>
     </div>
   `;
-  $('#br-go').addEventListener('click', async () => {
-    $('#br-out').textContent = 'Loading page...';
-    const r = await api('/api/workspace/browser/browse', { method: 'POST', body: JSON.stringify({ url: $('#br-url').value }) });
-    $('#br-out').textContent = r.ok ? `Engine: ${r.engine} | Chars: ${r.text.length} | Links: ${r.links.length}\n\n${r.text.slice(0, 6000)}` : `Error: ${r.error}`;
-  });
+  const box=$('#br-out'), links=$('#br-links'), input=$('#br-url');
+  function linkButton(name,url) {
+    const b=document.createElement('button');b.type='button';b.className='ws-btn';b.title=url;
+    b.textContent=String(name||url).slice(0,45);b.onclick=()=>{input.value=url;void load('fetch');};links.append(b);
+  }
+  for (const tab of (st.tabs||[]).slice(0,5))linkButton(tab.title,tab.url);
+  async function load(action) {
+    box.textContent='Loading page…';
+    const r=await api('/api/workspace/browser/browse',{method:'POST',body:JSON.stringify({url:input.value,action})});
+    if(!box.isConnected)return;
+    if(!r.ok){box.textContent=r.error;return;}
+    box.textContent=r.summary || r.text.slice(0,6000);
+    if(r.imageBase64){
+      const img=new Image();img.className='ws-preview-img';img.alt='Website screenshot';img.src='data:image/png;base64,'+r.imageBase64;
+      box.replaceChildren(img);
+    }
+    links.replaceChildren();
+    for(const url of r.links.slice(0,8))linkButton(url,url);
+  }
+  $('#br-go').onclick=()=>load('fetch');
+  $('#br-shot').onclick=()=>load('screenshot');
+  $('#br-sum').onclick=()=>load('summarize');
 }
 
 // ================= TAB 6: IMAGE STUDIO =================
@@ -472,7 +569,8 @@ async function renderImageStudio() {
         <h2>Image Generation</h2>
         <select id="im-prov">${(caps.image || []).map((c) => `<option value="${c.provider}">${c.provider} (${c.model})${c.configured ? '' : ' - add key'}</option>`).join('')}</select>
         <textarea id="im-prompt" rows="3" placeholder="Describe the image clearly..."></textarea>
-        <input id="im-neg" placeholder="Negative prompt (if supported)" />
+        <label>Optional reference image<input type="file" id="im-ref" accept="image/jpeg,image/png,image/webp"></label>
+        <select id="im-size" aria-label="Image size"><option>1K</option><option>2K</option><option>4K</option></select>
         <div class="ws-row">
           <select id="im-ratio"><option value="1:1">1:1</option><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="4:3">4:3</option></select>
           <button class="ws-btn ws-btn-primary" id="im-go" type="button">Generate</button>
@@ -483,7 +581,7 @@ async function renderImageStudio() {
         <h2>History (${(jobs.jobs || []).length})</h2>
         <div class="ws-grid-2">${(jobs.jobs || []).map((j) => `
           <div class="ws-panel" style="padding:8px; background:var(--surface-alt);">
-            ${j.outputUrl ? `<img class="ws-preview-img" src="${esc(j.outputUrl)}" alt="${esc(j.prompt)}" />` : `<div class="ws-tag ${j.status === 'failed' ? 'err' : 'warn'}">${esc(j.status)}</div>`}
+            ${j.outputUrl ? `<img class="ws-preview-img" src="${esc(j.outputUrl)}" alt="${esc(j.prompt)}" /><a download href="${esc(j.outputUrl)}">Download</a>` : `<div class="ws-tag ${j.status === 'failed' ? 'err' : 'warn'}">${esc(j.status)}</div>`}
             <div class="ws-muted">${esc(j.prompt.slice(0, 90))}</div>
             ${j.error ? `<div class="ws-mono" style="color:var(--danger);">${esc(j.error)}</div>` : ''}
           </div>`).join('') || '<div class="ws-empty">No generated images yet.</div>'}
@@ -493,9 +591,12 @@ async function renderImageStudio() {
   `;
   $('#im-go').addEventListener('click', async () => {
     $('#im-msg').textContent = 'Generating...';
+    const references=await readReferences('#im-ref');
+    if (!references) {$('#im-msg').textContent='Choose a file under 2.6 MB.';return;}
     const r = await api('/api/workspace/studios/image', {
-      method: 'POST', body: JSON.stringify({ providerId: $('#im-prov').value, prompt: $('#im-prompt').value, negativePrompt: $('#im-neg').value, aspectRatio: $('#im-ratio').value })
+      method: 'POST', body: JSON.stringify({ providerId: $('#im-prov').value, prompt: $('#im-prompt').value, references, resolution:$('#im-size').value, aspectRatio: $('#im-ratio').value })
     });
+    if (state.tab!=='image') return;
     if (r.ok) { toast('Image generated.'); renderImageStudio(); }
     else $('#im-msg').textContent = r.error || 'Generation failed.';
   });
@@ -511,6 +612,9 @@ async function renderVideoStudio() {
         <div class="ws-muted">Only real API-supported controls are shown per provider.</div>
         <select id="vd-prov">${(caps.video || []).map((c) => `<option value="${c.provider}">${c.provider} (${c.model})${c.configured ? '' : ' - add key'}</option>`).join('')}</select>
         <textarea id="vd-prompt" rows="3" placeholder="Describe subject, motion, and lighting..."></textarea>
+        <div class="ws-row"><label>First frame<input type="file" id="vd-first" accept="image/jpeg,image/png,image/webp"></label>
+        <label>Last frame<input type="file" id="vd-last" accept="image/jpeg,image/png,image/webp"></label></div>
+        <select id="vd-size" aria-label="Video resolution"><option>720p</option><option>1080p</option></select>
         <input id="vd-cam" placeholder="Camera move (e.g. slow dolly in)" />
         <div class="ws-row">
           <select id="vd-ratio"><option value="16:9">16:9</option><option value="9:16">9:16</option></select>
@@ -520,53 +624,76 @@ async function renderVideoStudio() {
         <div id="vd-msg" class="ws-muted"></div>
       </div>
       <div class="ws-panel">
-        <h2>Video Jobs (${(jobs.jobs || []).length})</h2>
-        ${(jobs.jobs || []).map((j) => `<div class="ws-panel" style="padding:8px;background:var(--surface-alt);"><div class="ws-row" style="justify-content:space-between;"><strong>${esc(j.modelId)}</strong><span class="ws-tag">${esc(j.status)}</span></div><div class="ws-muted">${esc(j.prompt)}</div>${j.error ? `<div class="ws-mono" style="color:var(--danger);">${esc(j.error)}</div>` : ''}</div>`).join('') || '<div class="ws-empty">No video jobs yet.</div>'}
+        <div class="ws-row"><h2>Video jobs</h2><button id="vd-refresh" class="ws-btn">Refresh</button></div>
+        <div class="ws-col" id="vd-jobs"></div>
       </div>
     </div>
   `;
-  $('#vd-go').addEventListener('click', async () => {
-    const r = await api('/api/workspace/studios/video', { method: 'POST', body: JSON.stringify({ providerId: $('#vd-prov').value, prompt: $('#vd-prompt').value, cameraMove: $('#vd-cam').value, aspectRatio: $('#vd-ratio').value, durationSec: Number($('#vd-dur').value) }) });
-    $('#vd-msg').textContent = r.ok ? r.message : r.error;
-    if (r.ok) renderVideoStudio();
-  });
+  const list=$('#vd-jobs');
+  let rows=jobs.jobs||[],polling=false;
+  function paint(){
+    if(!list.isConnected)return;
+    list.innerHTML=rows.map(j=>`<article class="ws-panel"><div class="ws-row"><strong>${esc(j.modelId)}</strong><span class="ws-tag">${esc(j.status)}</span></div>
+    <div class="ws-muted">${esc(j.prompt)}</div>
+    ${j.error?'<p>'+esc(j.error)+'</p>':''}
+    ${/^\/api\/workspace\/media\/[\w.-]+\.mp4$/.test(j.outputUrl)?'<video controls preload="metadata" style="width:100%" src="'+esc(j.outputUrl)+'"></video><a download href="'+esc(j.outputUrl)+'">Download MP4</a>':''}</article>`).join('')||'<div class="ws-empty">No video jobs yet.</div>';
+    clearTimeout(state.jobTimer);
+    if(rows.some(j=>j.status==='queued'))state.jobTimer=setTimeout(refresh,15000);
+  }
+  async function refresh(){
+    if(polling||!list.isConnected)return;
+    polling=true;
+    try {
+      for(const j of rows.filter(x=>x.status==='queued').slice(0,4)){
+        const r=await api('/api/workspace/studios/jobs/'+encodeURIComponent(j.id)+'/poll',{method:'POST'});
+        if(!r.ok && list.isConnected)$('#vd-msg').textContent=r.error;
+      }
+      const r=await api('/api/workspace/studios/jobs?kind=video');
+      if(r.ok)rows=r.jobs;
+      if(list.querySelector('video:not([paused])') && Array.from(list.querySelectorAll('video')).some(v=>!v.paused))state.jobTimer=setTimeout(refresh,15000);
+      else paint();
+    }finally{polling=false;}
+  }
+  paint();$('#vd-refresh').onclick=refresh;
+  $('#vd-go').onclick=async()=>{
+    const references=await readReferences('#vd-first','#vd-last');
+    if(!references || ($('#vd-last').files.length&&!$('#vd-first').files.length))return toast('Choose a first frame. Total size must be under 2.6 MB.');
+    const go=$('#vd-go');go.disabled=true;
+    $('#vd-msg').textContent='Submitting to Gemini…';
+    try{
+      const r=await api('/api/workspace/studios/video',{method:'POST',body:JSON.stringify({prompt:$('#vd-prompt').value, cameraMove:$('#vd-cam').value,
+        aspectRatio:$('#vd-ratio').value, durationSec:Number($('#vd-dur').value),resolution:$('#vd-size').value,references})});
+      if(!list.isConnected)return;
+      $('#vd-msg').textContent=r.ok?r.message:r.error;
+      if(r.job){rows.unshift(r.job);paint();}
+    }finally{go.disabled=false;}
+  };
+}
+async function readReferences(...selectors) {
+  const files=selectors.map(s=>$(s).files[0]).filter(Boolean);
+  if(files.reduce((n,f)=>n+f.size,0)>2600000)return null;
+  return Promise.all(files.map(file=>new Promise((resolve,reject)=>{
+    const r=new FileReader();r.onload=()=>resolve({mime_type:file.type,data:r.result.split(',')[1]});
+    r.onerror=reject;r.readAsDataURL(file);
+  })));
 }
 
+// Gemini models
 // ================= TAB 9: CENTRALIZED MODELS & PROVIDERS =================
 async function renderModels() {
   await refreshModels();
   contentEl.innerHTML = `
     <div class="ws-panel" style="margin-bottom:12px;">
-      <div class="ws-row" style="justify-content:space-between;">
-        <h2>Providers &amp; Custom OpenAI-Compatible Endpoints</h2>
-      </div>
-      <table class="ws-table">
-        <thead><tr><th>Provider</th><th>Type</th><th>Base URL</th><th>Key</th><th>Actions</th></tr></thead>
-        <tbody>${state.providers.map((p) => `
-          <tr>
-            <td><strong>${esc(p.displayName)}</strong><div class="ws-muted">${esc(p.id)} · ${esc(p.locality)}</div></td>
-            <td class="ws-mono">${esc(p.apiType)}</td>
-            <td class="ws-mono">${esc(p.baseUrl)}</td>
-            <td><span class="ws-tag ${p.hasKey ? 'ok' : 'warn'}">${p.hasKey ? esc(p.keyHint || 'ready') : 'missing'}</span></td>
-            <td>
-              <div class="ws-row">
-                <button class="ws-btn" data-setkey="${p.id}">Set Key</button>
-                ${p.apiType === 'openai-compatible' ? `<button class="ws-btn" data-disc="${p.id}">Discover</button>` : ''}
-                <button class="ws-btn" data-toggle="${p.id}" data-en="${p.enabled ? 0 : 1}">${p.enabled ? 'Disable' : 'Enable'}</button>
-              </div>
-            </td>
-          </tr>`).join('')}
-        </tbody>
-      </table>
-      <h3>Add Custom Provider (OpenRouter / Groq / DeepSeek / Ollama / Custom Base URL / 3D)</h3>
+      <h2>Google Gemini</h2>
+      <p class="ws-muted">Chibi uses only Gemini for AI. Chat, vision, agents and studios share your key in Settings.
+        Fallback stays within Gemini. Key status is ${state.providers[0]?.hasKey ? 'configured' : 'missing'}.</p>
       <div class="ws-row">
-        <input id="mp-name" placeholder="Name (e.g. Groq)" />
-        <input id="mp-url" placeholder="https://api.groq.com/openai/v1" style="flex:1;" />
-        <input id="mp-key" type="password" placeholder="API Key (optional for local)" />
-        <button class="ws-btn ws-btn-primary" id="mp-add" type="button">Add Provider</button>
+        <a id="mp-settings" class="ws-btn" href="/settings.html" target="_blank">Settings</a>
+        <button class="ws-btn" id="mp-discover" type="button">Refresh Gemini catalog</button>
+        <select id="mp-task">${['chat','vision','coding','planning','audio'].map(k => '<option>' + k + '</option>').join('')}</select>
+        <button class="ws-btn" id="mp-primary" type="button">Use selected model for task</button>
       </div>
     </div>
-
     <div class="ws-grid-2">
       <div class="ws-panel">
         <h2>Model Registry (${state.models.length})</h2>
@@ -592,30 +719,23 @@ async function renderModels() {
       </div>
     </div>
   `;
-  contentEl.querySelectorAll('[data-setkey]').forEach((b) => b.addEventListener('click', async () => {
-    const key = prompt(`Enter API key for ${b.dataset.setkey}:`);
-    if (key === null) return;
-    await api(`/api/workspace/providers/${b.dataset.setkey}/key`, { method: 'POST', body: JSON.stringify({ apiKey: key }) });
-    toast('API key saved securely.'); renderModels();
-  }));
-  contentEl.querySelectorAll('[data-disc]').forEach((b) => b.addEventListener('click', async () => {
-    const r = await api(`/api/workspace/providers/${b.dataset.disc}/discover`, { method: 'POST' });
-    toast(r.ok ? `Discovered ${r.discovered || 0} model(s).` : (r.error || 'Discovery failed')); renderModels();
-  }));
-  contentEl.querySelectorAll('[data-toggle]').forEach((b) => b.addEventListener('click', async () => {
-    const p = state.providers.find((x) => x.id === b.dataset.toggle);
-    await api('/api/workspace/providers', { method: 'POST', body: JSON.stringify({ ...p, enabled: b.dataset.en === '1' }) });
-    renderModels();
-  }));
+  if(window.__TAURI__?.core)$('#mp-settings').onclick=e=>{e.preventDefault();void window.__TAURI__.core.invoke('open_settings');};
+  $('#mp-discover').onclick = async () => {
+    const r = await api('/api/workspace/providers/gemini/discover', { method: 'POST' });
+    toast(r.ok ? 'New models added: ' + r.discovered : r.error);
+    if (r.ok) renderModels();
+  };
+  $('#mp-primary').onclick = async () => {
+    const r = await api('/api/workspace/models/routing', { method: 'POST', body: JSON.stringify({
+      taskKey: $('#mp-task').value, primary: state.activeModelId, fallback: state.models.filter(m => m.id !== state.activeModelId).map(m => m.id)
+    }) });
+    toast(r.ok ? 'Gemini routing saved.' : r.error);
+  };
   contentEl.querySelectorAll('[data-test]').forEach((b) => b.addEventListener('click', async () => {
     toast(`Testing ${b.dataset.test}...`);
     const r = await api('/api/workspace/models/test', { method: 'POST', body: JSON.stringify({ modelId: b.dataset.test }) });
     toast(r.ok ? `OK (${r.trace?.[0]?.latencyMs || 0}ms)` : (r.error?.message || 'Test failed'), 4000);
   }));
-  $('#mp-add').addEventListener('click', async () => {
-    const r = await api('/api/workspace/providers', { method: 'POST', body: JSON.stringify({ displayName: $('#mp-name').value, baseUrl: $('#mp-url').value, apiKey: $('#mp-key').value, apiType: 'openai-compatible' }) });
-    if (r.ok) { toast('Provider added.'); renderModels(); } else toast(r.error || 'Failed adding provider');
-  });
   $('#col-go').addEventListener('click', async () => {
     $('#col-out').textContent = 'Running across models...';
     const r = await api('/api/workspace/models/collaborate', { method: 'POST', body: JSON.stringify({ prompt: $('#col-prompt').value }) });
@@ -663,7 +783,7 @@ async function renderMemoryAndFiles() {
         <div style="flex:1;"><span class="ws-tag">${esc(m.scope)}</span> ${esc(m.content)}</div>
         <button class="ws-btn" data-delm="${m.id}">Delete</button>
       </div>`).join('') || '<div class="ws-muted">No matching memories.</div>';
-    $('#mm-list').querySelectorAll('[data-delm]').forEach((b) => b.addEventListener('click', async () => { await api(`/api/workspace/memories/${b.dataset.delm}`, { method: 'DELETE' }); renderMemoryAndFiles(); }));
+    $('#mm-list').querySelectorAll('[data-delm]').forEach((b) => b.addEventListener('click', async () => { if(!confirm('Forget this memory?'))return; await api(`/api/workspace/memories/${b.dataset.delm}`, { method: 'DELETE' }); renderMemoryAndFiles(); }));
   }
   paintMems(memRes.memories || []);
   $('#mm-search').addEventListener('click', async () => { const r = await api(`/api/workspace/memories?q=${encodeURIComponent($('#mm-q').value)}`); paintMems(r.memories || []); });
@@ -675,4 +795,5 @@ async function renderMemoryAndFiles() {
   await refreshModels();
   await refreshDesktopBadge();
   await openTab('chat');
+  await installWorkspaceVoice({state,openTab,toast,refreshDesktopBadge});
 })();

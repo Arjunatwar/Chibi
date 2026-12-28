@@ -549,7 +549,7 @@ ${dialogueContext}
       resultObj = await consolidationGenerator(prompt, CONSOLIDATION_SCHEMA) || {};
     } else {
       const response = await ai.models.generateContent({
-        model: "gemini-3.5-flash-lite",
+        model: "gemini-3.1-flash-lite",
         contents: prompt,
         config: {
           responseMimeType: "application/json",
@@ -2063,7 +2063,7 @@ function loadModelRoutes(env = process.env) {
     fast: split(env.MYRAA_FAST_MODEL, "gemini-2.5-flash,gemini-4-hydrogen"),
     reasoning: split(env.MYRAA_REASONING_MODEL, "gemini-4-hydrogen,gemini-2.5-flash"),
     coding: split(env.MYRAA_CODE_MODEL, "gemini-4-hydrogen,gemini-2.5-flash"),
-    vision: split(env.MYRAA_VISION_MODEL, "myraa-local-smolvlm,gemini-2.0-flash-lite"),
+    vision: split(env.MYRAA_VISION_MODEL, "gemini-3.1-flash-lite,gemini-3.8-flash"),
     research: split(env.MYRAA_RESEARCH_MODEL, "gemini-4-hydrogen,gemini-2.5-flash"),
     embedding: split(env.MYRAA_EMBEDDING_MODEL, "gemini-embedding-001"),
     speech: split(env.MYRAA_SPEECH_MODEL, "gemini-4-live,gemini-3.8-live")
@@ -13237,10 +13237,10 @@ var DEFAULT_MODELS = [
     options: { thinkingLevel: "medium" }
   },
   {
-    id: "gemini-3.5-flash-lite",
-    displayName: "Gemini 3.5 Flash-Lite",
+    id: "gemini-3.1-flash-lite",
+    displayName: "Gemini 3.1 Flash-Lite",
     provider: "gemini",
-    modelName: "gemini-3.5-flash-lite",
+    modelName: "gemini-3.1-flash-lite",
     apiType: "gemini",
     capabilities: { ...geminiText, reasoning: false },
     contextLength: 1048576,
@@ -13927,10 +13927,10 @@ var OpenAICompatibleProvider = class {
 
 // models/registry.ts
 var DEFAULT_SELECTION = {
-  brain: "gemini-3.5-flash-lite",
+  brain: "gemini-3.1-flash-lite",
   live: "gemini-3.1-flash-live-preview",
   background: "auto",
-  vision: "gemini-2.0-flash-lite",
+  vision: "gemini-3.1-flash-lite",
   fallbackAllowed: true,
   offlineLocalFallback: false
 };
@@ -13966,6 +13966,11 @@ var ModelRegistry = class {
       merged.enabled = merged.enabled !== false;
       this.models.set(merged.id, merged);
     }
+    // Chibi's Gemini-only policy also covers persisted legacy model overrides.
+    this.providers = new Map([["gemini", DEFAULT_PROVIDERS.find(p => p.id === "gemini")]]);
+    for (const [id, model] of this.models) {
+      if (model.provider !== "gemini" || model.apiType !== "gemini" || !/^gemini-[a-z0-9.-]+$/.test(model.modelName)) this.models.delete(id);
+    }
     this.adapters.clear();
     for (const provider of this.providers.values()) this.adapters.set(provider.id, this.createAdapter(provider));
     const storedSelection = await readJsonFile(this.selectionFile, null);
@@ -13981,6 +13986,7 @@ var ModelRegistry = class {
     if (!this.models.get(this.selection.live)?.capabilities.liveAudio) this.selection.live = DEFAULT_SELECTION.live;
   }
   createAdapter(provider) {
+    if (provider.id !== "gemini" || provider.apiType !== "gemini") throw new Error("Only Gemini is enabled.");
     const key = () => provider.secretName ? this.getSecret(provider.secretName) : void 0;
     switch (provider.apiType) {
       case "gemini":
@@ -16824,39 +16830,7 @@ function extractJsonObject(rawText) {
   if (start < 0 || end <= start) return null;
   try { return JSON.parse(body.slice(start, end + 1)); } catch { return null; }
 }
-async function tryLocalSkillModelJson(systemPrompt, userPrompt) {
-  try {
-    if (typeof LOCAL_LLM_URL === "string" && LOCAL_LLM_URL) {
-      const health = await fetchJsonWithTimeout(`${LOCAL_LLM_URL}/health`, { method: "GET" }, 1500).catch(() => ({ ok: false }));
-      if (!health.ok) return { ok: false, reason: "local_unavailable" };
-      const res = await fetchJsonWithTimeout(`${LOCAL_LLM_URL}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: typeof LOCAL_MODEL_ID === "string" ? LOCAL_MODEL_ID : "local-qwen-3b",
-          stream: false,
-          temperature: 0.15,
-          max_tokens: 680,
-          messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }]
-        })
-      }, 25000);
-      const txt = res.json?.choices?.[0]?.message?.content || "";
-      const parsed = extractJsonObject(txt);
-      if (parsed) return { ok: true, provider: "local", modelId: LOCAL_MODEL_NAME, spec: parsed, raw: txt };
-    }
-  } catch {}
-  return { ok: false, reason: "local_failed" };
-}
-async function callBrainForSkillJson(runtime, systemPrompt, userPrompt, conversationMode = "local") {
-  const mode = conversationMode === "local" || conversationMode === "hybrid" || conversationMode === "gemini" || conversationMode === "live_only"
-    ? conversationMode
-    : "local";
-  // Local-first whenever mode is local or hybrid
-  if (mode === "local" || mode === "hybrid") {
-    const localOut = await tryLocalSkillModelJson(systemPrompt, userPrompt);
-    if (localOut.ok) return localOut;
-    if (mode === "local") return { ok: false, blockedNonGemini: false, provider: "local" };
-  }
+async function callBrainForSkillJson(runtime, systemPrompt, userPrompt) {
   // Strict cloud policy: ONLY Gemini is permitted for cloud skill authoring — never call OpenAI/Anthropic/other providers!
   const apiKey = typeof getGeminiApiKey === "function" ? getGeminiApiKey() : "";
   if (!apiKey) {
@@ -16883,7 +16857,7 @@ async function callBrainForSkillJson(runtime, systemPrompt, userPrompt, conversa
   // Direct Gemini SDK fallback (guaranteed Gemini-only, never routing through non-Gemini providers)
   try {
     const ai = new import_genai4.GoogleGenAI({ apiKey });
-    for (const modelName of ["gemini-2.5-flash", "gemini-4-hydrogen"]) {
+    for (const {modelId:modelName} of require("./workspace/models.cjs").DEFAULT_MODELS) {
       try {
         const resp = await ai.models.generateContent({
           model: modelName,
@@ -24157,7 +24131,9 @@ function localModelCatalogView() {
   });
 }
 function localModelDownloadView() { return localModelDownload ? { ...localModelDownload } : { status: "idle" }; }
+const GEMINI_ONLY = true;
 async function downloadLocalModel(modelId) {
+  if (GEMINI_ONLY) throw new Error("Only Gemini is enabled.");
   const model = LOCAL_MODEL_CATALOG.find((item) => item.id === modelId && item.url);
   if (!model) throw new Error("Choose a model from KIRA's verified local model list.");
   if (localModelDownloadAbort && localModelDownload?.status === "downloading") throw new Error("A model download is already running.");
@@ -24227,6 +24203,7 @@ async function downloadLocalModel(modelId) {
   return localModelDownloadView();
 }
 async function selectLocalModel(modelId) {
+  if (GEMINI_ONLY) throw new Error("Only Gemini is enabled.");
   const model = LOCAL_MODEL_CATALOG.find((item) => item.id === modelId);
   if (!model) throw new Error("That model is not in KIRA's model list.");
   const nextPath = localModelPathFor(model);
@@ -24352,6 +24329,7 @@ function rejectLocalFaceWorkerPending(error) {
 }
 
 function ensureLocalFaceWorker() {
+  if (GEMINI_ONLY) throw new Error("Only Gemini is enabled.");
   if (localFaceWorker && localFaceWorker.exitCode === null && localFaceWorkerReady) return localFaceWorkerReady;
   if (!fs18.existsSync(LOCAL_FACE_WORKER_PATH) || !fs18.existsSync(import_path2.default.join(LOCAL_FACE_MODEL_DIR, "face_detection_yunet_2023mar.onnx")) || !fs18.existsSync(import_path2.default.join(LOCAL_FACE_MODEL_DIR, "face_recognition_sface_2021dec_int8.onnx"))) {
     return Promise.reject(new Error("The local face models are missing from this install."));
@@ -24476,6 +24454,7 @@ function handleLocalSpeechWorkerLine(line, onReady, onStartupError) {
 }
 
 function ensureLocalSpeechWorker() {
+  if (GEMINI_ONLY) throw new Error("Only Gemini is enabled.");
   if (localSpeechWorker && localSpeechWorker.exitCode === null && localSpeechWorkerReady) return localSpeechWorkerReady;
   if (!fs18.existsSync(LOCAL_SPEECH_WORKER_PATH)) return Promise.reject(new Error("The offline speech worker is missing from this Protocol 1 install."));
 
@@ -24654,6 +24633,7 @@ async function startLocalLlamaCandidate(executable, gpuLayers = 0) {
 }
 
 async function ensureLocalModel() {
+  if (GEMINI_ONLY) return {ok:false,message:"Only Gemini is enabled."};
   const hasGpuEngine = process.platform === "win32" && fs18.existsSync(LOCAL_LLM_GPU_EXECUTABLE);
   const hasCpuEngine = fs18.existsSync(LOCAL_LLM_EXECUTABLE);
   if (!hasGpuEngine && !hasCpuEngine) {
@@ -24780,6 +24760,7 @@ function scheduleLocalVisionIdleUnload() {
 }
 
 async function ensureLocalVisionModel() {
+  if (GEMINI_ONLY) return {ok:false,message:"Only Gemini is enabled."};
   if (await localVisionPing(300)) {
     scheduleLocalVisionIdleUnload();
     return { ok: true, message: "" };
@@ -24837,6 +24818,7 @@ function stopLocalLlamaServer() {
 }
 
 async function warmLocalModel() {
+  if (GEMINI_ONLY) return {ok:false,message:"Only Gemini is enabled."};
   if (localModelWarmup) return localModelWarmup;
   localModelWarmup = (async () => {
     const ready = await ensureLocalModel();
@@ -24869,6 +24851,7 @@ async function warmLocalModel() {
 }
 
 async function callLocalModel(system, messages, onToken, tools = [], externalSignal, toolChoice = "auto") {
+  if (GEMINI_ONLY) throw new Error("Only Gemini is enabled.");
   const controller = new AbortController();
   const abortFromContext = () => controller.abort(externalSignal?.reason || "user_cancelled");
   if (externalSignal?.aborted) abortFromContext();
@@ -26902,6 +26885,14 @@ async function startServer() {
     if (!localHost || !localOrigin) return res.status(403).json({ error: "MYRAA only accepts local requests." });
     next();
   });
+  app.use("/api", (req, res, next) => {
+    const origin = req.get("origin");
+    if ((origin && origin !== "http://" + req.get("host")) || req.get("sec-fetch-site") === "cross-site")
+      return res.status(403).json({ error: "Use the local Chibi application." });
+    if (/^\/(?:local-models(?:\/|$)|models\/custom)/i.test(req.path))
+      return res.status(403).json({ error: "Only Google Gemini is enabled." });
+    next();
+  });
   runtime.registerRoutes(app);
   bootMark("runtime-routes");
   const callApiHubTool = async (tool, args, signal2) => {
@@ -27419,7 +27410,7 @@ async function startServer() {
     const selected = runtime.registry.getSelection();
     const selectedModel = runtime.registry.getModel(selected.brain);
     const brain = selectedModel?.provider !== "gemini" ? DEFAULT_SELECTION.brain : selected.brain;
-    await runtime.registry.setSelection({ ...selected, brain, vision: "gemini-2.0-flash-lite", background: "auto", fallbackAllowed: true, offlineLocalFallback: false });
+    await runtime.registry.setSelection({ ...selected, brain, vision: "gemini-3.1-flash-lite", background: "auto", fallbackAllowed: true, offlineLocalFallback: false });
   }
   app.get("/api/settings", async (_req, res) => {
     try {
@@ -27439,7 +27430,7 @@ async function startServer() {
       }
       const current = loadSettingsFile();
       const next = { ...current, ...patch };
-      await runtime.registry.setSelection({ ...runtime.registry.getSelection(), vision: "gemini-2.0-flash-lite", background: "auto", fallbackAllowed: true, offlineLocalFallback: false });
+      await runtime.registry.setSelection({ ...runtime.registry.getSelection(), vision: "gemini-3.1-flash-lite", background: "auto", fallbackAllowed: true, offlineLocalFallback: false });
       saveSettingsFile(next);
       if ("autoStart" in patch) {
         callDesktopAgent(patch.autoStart ? "enableAutoStart" : "disableAutoStart", {}).catch(() => {
@@ -27469,12 +27460,12 @@ async function startServer() {
         const msg = String(e?.message || e);
         const isAuthError = /API[_ ]?KEY|PERMISSION_DENIED|UNAUTHENTICATED|invalid|401|403/i.test(msg);
         if (isAuthError) {
-          logError(`APIKEY_VALIDATION_REJECTED: ${msg}`);
+          logError(`APIKEY_VALIDATION_REJECTED`);
           return res.status(400).json({
             error: "That key was rejected by Google. Check it and try again."
           });
         }
-        logError(`APIKEY_VALIDATION_SOFT_FAIL (saving anyway): ${msg}`);
+        logError(`APIKEY_VALIDATION_SOFT_FAIL`);
       }
       setGeminiApiKey(key);
       logCommand("APIKEY_SAVED");
@@ -27863,7 +27854,7 @@ ${interceptorScript}`);
     const origin = String(request.headers.origin || "");
     const host = String(request.headers.host || "");
     const localOrigin = !origin || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
-    if (!localOrigin || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
+    if (!localOrigin || (origin && origin !== "http://" + host) || !/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(host)) {
       socket.destroy();
       return;
     }
@@ -29057,24 +29048,14 @@ Use these observations to answer directly. If they do not resolve the question, 
               resumeTimer.unref?.();
               return;
             }
-            if (authenticationRejected) {
-              clearGeminiApiKey();
-            }
-            if (["gemini", "live_only"].includes(conversationMode)) {
-              try { clientWs.send(JSON.stringify({ type: "error", error: `Gemini Live closed (${details}).` })); } catch {}
-              return;
-            }
-            console.warn(`[local] live session closed (${details}); switching to the local model.`);
-            void startLocalConversation(clientWs, connectionId, authenticationRejected ? "auth_rejected" : quota ? "quota" : "live_closed", {
-              cognition,
-              runtime,
-              toolExecutor,
-              getSettings: loadSettingsFile,
-              onActivate: () => { localModeActive = true; }
-            });
+            try { clientWs.send(JSON.stringify({ type:"error", error:"Gemini Live disconnected. Wake commands remain available." })); } catch {}
+            return;
           }
         }
       };
+      // Live is audio conversation only. The companion handles wake commands and confirmation.
+      delete liveConnectParams.config.tools;
+      liveConnectParams.config.systemInstruction = "You are Chibi in voice chat. Never claim desktop actions. For actions, ask the user to say Chibi followed by a command.";
       let session;
       try {
         session = await ai.live.connect(liveConnectParams);
@@ -29114,7 +29095,7 @@ Use these observations to answer directly. If they do not resolve the question, 
         }
       };
       screenVision = new ScreenVisionPipeline({
-        callAgent: callDesktopAgent,
+        callAgent: async () => ({ok:false,error:"Use companion screen commands with permission."}),
         log: (line) => logCommand(`SCREEN_VISION ${line}`),
         onStateChange: (state, info) => {
           try {
@@ -29372,16 +29353,10 @@ Use the latest user message to decide what to do now. Do not resume old tasks un
         }
       });
     } catch (err) {
-      console.error("Error connecting to Gemini Live API:", err);
-      const message = err instanceof Error ? err.message : String(err);
-      if (!clientWs || clientWs.readyState !== 1) return;
-      if (["gemini", "live_only"].includes(conversationMode)) {
-        clientWs.send(JSON.stringify({ type: "error", error: `Could not connect to Gemini: ${message}` }));
+      if (clientWs?.readyState === 1) {
+        clientWs.send(JSON.stringify({type:"error", error:"Unable to connect to Gemini Live. Check your key and quota."}));
         clientWs.close();
-        return;
       }
-      console.warn(`[local] Gemini unavailable (${message}); falling back to the local model.`);
-      return startLocalConversation(clientWs, connectionId, "gemini_unavailable", { cognition, runtime, toolExecutor, getSettings: loadSettingsFile });
     }
   });
   const { registerCompanionRoutes } = require("./companion-backend.cjs");
@@ -29390,7 +29365,8 @@ Use the latest user message to decide what to do now. Do not resume old tasks un
     getGeminiApiKey,
     GoogleGenAI: import_genai4.GoogleGenAI,
     Type: import_genai4.Type,
-    executeDesktopTool: (tool, args) => handleNativeDesktopTool(tool, args),
+    executeDesktopTool: (tool, args, signal) => tool === "openApplication" || args?.browser === "chrome"
+      ? callDesktopAgent(tool, args, signal) : handleNativeDesktopTool(tool, args),
     loadMemories,
     saveMemories,
     answerMathOrFactorial,
@@ -29399,7 +29375,7 @@ Use the latest user message to decide what to do now. Do not resume old tasks un
     runtime
   });
   app.use("/assets", import_express2.default.static(import_path2.default.join(process.cwd(), "assets")));
-  const distPath = fs18.existsSync(import_path2.default.join(__dirname, "index.html"))
+  const distPath = fs18.existsSync(import_path2.default.join(__dirname, "companion.html"))
     ? __dirname
     : import_path2.default.join(process.cwd(), "dist");
 
@@ -29439,7 +29415,7 @@ Use the latest user message to decide what to do now. Do not resume old tasks un
     });
     ensureDesktopAgent().then(async () => {
       await ensureDesktopObserver();
-      if (cognition.config.desktopAwarenessEnabled && desktopObserverUrl) desktopPerception.start();
+      // Companion screen access is managed by the explicit workspace permission gate.
     }).catch((e) => console.warn(`[Desktop Agent] Boot probe failed: ${e?.message || e}`));
   });
   const shutdownCognition = () => {

@@ -10,86 +10,20 @@ const DEFAULT_PROVIDERS = [
     locality: 'cloud',
     enabled: true,
     capabilities: ['text', 'vision', 'audio', 'image', 'video']
-  },
-  {
-    id: 'openai',
-    displayName: 'OpenAI (Compatible)',
-    apiType: 'openai-compatible',
-    baseUrl: 'https://api.openai.com/v1',
-    secretName: 'provider:openai',
-    locality: 'cloud',
-    enabled: true,
-    capabilities: ['text', 'vision', 'audio', 'image']
-  },
-  {
-    id: 'anthropic',
-    displayName: 'Anthropic Claude',
-    apiType: 'anthropic-compatible',
-    baseUrl: 'https://api.anthropic.com/v1',
-    secretName: 'provider:anthropic',
-    locality: 'cloud',
-    enabled: true,
-    capabilities: ['text', 'vision']
-  },
-  {
-    id: 'openrouter',
-    displayName: 'OpenRouter',
-    apiType: 'openai-compatible',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    secretName: 'provider:openrouter',
-    locality: 'cloud',
-    enabled: true,
-    capabilities: ['text', 'vision']
-  },
-  {
-    id: 'ollama',
-    displayName: 'Ollama (Local)',
-    apiType: 'openai-compatible',
-    baseUrl: 'http://127.0.0.1:11434/v1',
-    secretName: '',
-    locality: 'local',
-    enabled: false,
-    capabilities: ['text', 'vision']
-  },
-  {
-    id: 'lmstudio',
-    displayName: 'LM Studio (Local)',
-    apiType: 'openai-compatible',
-    baseUrl: 'http://127.0.0.1:1234/v1',
-    secretName: '',
-    locality: 'local',
-    enabled: false,
-    capabilities: ['text', 'vision']
   }
 ];
-
 const DEFAULT_MODELS = [
-  { id: 'gemini:gemini-3.5-flash-lite', providerId: 'gemini', modelId: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash-Lite', modalities: ['text', 'vision', 'audio'], contextLimit: 1048576, maxOutput: 8192, tier: 'fast', supportsStreaming: true, supportsTools: true },
+  { id: 'gemini:gemini-3.1-flash-lite', providerId: 'gemini', modelId: 'gemini-3.1-flash-lite', displayName: 'Gemini 3.1 Flash Lite', modalities: ['text', 'vision', 'audio'], contextLimit: 1048576, maxOutput: 8192, tier: 'fast', supportsStreaming: true, supportsTools: true },
   { id: 'gemini:gemini-3.8-flash', providerId: 'gemini', modelId: 'gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', modalities: ['text', 'vision', 'audio'], contextLimit: 1048576, maxOutput: 8192, tier: 'balanced', supportsStreaming: true, supportsTools: true },
   { id: 'gemini:gemini-3.6-flash', providerId: 'gemini', modelId: 'gemini-3.6-flash', displayName: 'Gemini 3.6 Flash', modalities: ['text', 'vision', 'audio'], contextLimit: 1048576, maxOutput: 8192, tier: 'balanced', supportsStreaming: true, supportsTools: true },
-  { id: 'gemini:imagen-3.0-generate-002', providerId: 'gemini', modelId: 'imagen-3.0-generate-002', displayName: 'Imagen 3', modalities: ['image'], contextLimit: 4096, maxOutput: 0, tier: 'balanced', supportsStreaming: false, supportsTools: false },
-  { id: 'gemini:veo-2.0-generate-001', providerId: 'gemini', modelId: 'veo-2.0-generate-001', displayName: 'Veo 2', modalities: ['video'], contextLimit: 4096, maxOutput: 0, tier: 'deep', supportsStreaming: false, supportsTools: false },
-  { id: 'openai:gpt-4.1-mini', providerId: 'openai', modelId: 'gpt-4.1-mini', displayName: 'GPT-4.1 Mini', modalities: ['text', 'vision'], contextLimit: 1047576, maxOutput: 32768, tier: 'fast', supportsStreaming: true, supportsTools: true },
-  { id: 'openai:gpt-4.1', providerId: 'openai', modelId: 'gpt-4.1', displayName: 'GPT-4.1', modalities: ['text', 'vision'], contextLimit: 1047576, maxOutput: 32768, tier: 'deep', supportsStreaming: true, supportsTools: true },
-  { id: 'openai:gpt-image-1', providerId: 'openai', modelId: 'gpt-image-1', displayName: 'GPT Image 1', modalities: ['image'], contextLimit: 4096, maxOutput: 0, tier: 'balanced', supportsStreaming: false, supportsTools: false },
-  { id: 'anthropic:claude-sonnet-4-20250514', providerId: 'anthropic', modelId: 'claude-sonnet-4-20250514', displayName: 'Claude Sonnet 4', modalities: ['text', 'vision'], contextLimit: 200000, maxOutput: 8192, tier: 'deep', supportsStreaming: true, supportsTools: true },
-  { id: 'openrouter:meta-llama/llama-4-maverick', providerId: 'openrouter', modelId: 'meta-llama/llama-4-maverick', displayName: 'Llama 4 Maverick', modalities: ['text', 'vision'], contextLimit: 131072, maxOutput: 8192, tier: 'balanced', supportsStreaming: true, supportsTools: true },
-  { id: 'ollama:qwen2.5:7b', providerId: 'ollama', modelId: 'qwen2.5:7b', displayName: 'Qwen 2.5 7B (Local)', modalities: ['text'], contextLimit: 32768, maxOutput: 4096, tier: 'fast', supportsStreaming: true, supportsTools: true },
-  { id: 'lmstudio:local-model', providerId: 'lmstudio', modelId: 'local-model', displayName: 'LM Studio Active Model', modalities: ['text', 'vision'], contextLimit: 32768, maxOutput: 4096, tier: 'balanced', supportsStreaming: true, supportsTools: true }
 ];
-
-const DEFAULT_ROUTING = {
-  chat: ['gemini:gemini-3.5-flash-lite', ['gemini:gemini-3.8-flash', 'openai:gpt-4.1-mini', 'anthropic:claude-sonnet-4-20250514', 'ollama:qwen2.5:7b']],
-  vision: ['gemini:gemini-3.5-flash-lite', ['gemini:gemini-3.8-flash', 'openai:gpt-4.1-mini', 'anthropic:claude-sonnet-4-20250514']],
-  coding: ['anthropic:claude-sonnet-4-20250514', ['openai:gpt-4.1', 'gemini:gemini-3.8-flash', 'gemini:gemini-3.5-flash-lite']],
-  planning: ['gemini:gemini-3.8-flash', ['openai:gpt-4.1', 'anthropic:claude-sonnet-4-20250514', 'gemini:gemini-3.5-flash-lite']],
-  image: ['gemini:imagen-3.0-generate-002', ['openai:gpt-image-1']],
-  video: ['gemini:veo-2.0-generate-001', []],
-  '3d': ['', []]
-};
+const ids = DEFAULT_MODELS.map(m => m.id);
+const DEFAULT_ROUTING = Object.fromEntries(['chat', 'vision', 'audio', 'coding', 'planning'].map(k => [k, [ids[0], ids.slice(1)]]));
+const geminiId = id => /^gemini:gemini-[a-z0-9.-]+$/.test(id);
+function locked() { throw new Error('Only Google Gemini is enabled. Manage the Gemini key in Settings.'); }
 
 function normalizeApiError(providerId, modelId, err) {
-  const raw = String(err?.message || err || 'Unknown error');
+  const raw = require('./db.cjs').redactSecrets(String(err?.message || err || 'Unknown error'));
   const status = Number(err?.status || err?.statusCode || (raw.match(/\b(401|403|404|408|429|500|502|503|504)\b/) || [])[1] || 0);
   if (status === 401 || /api[_\s-]?key|unauthorized|invalid.*key/i.test(raw)) {
     return { code: 'AUTH_ERROR', status: 401, retryable: false, message: `${providerId} rejected the API key. Update it in Models.` };
@@ -109,44 +43,12 @@ function normalizeApiError(providerId, modelId, err) {
   return { code: 'PROVIDER_ERROR', status: status || 500, retryable: true, message: `${providerId}/${modelId}: ${raw.slice(0, 220)}` };
 }
 
-function maskKey(k) {
-  const s = String(k || '').trim();
-  if (!s) return '';
-  return s.length <= 6 ? '••••' : `••••${s.slice(-4)}`;
-}
-
-function sanitizeBaseUrl(url) {
-  const s = String(url || '').trim().replace(/\/+$/, '');
-  if (!s) return '';
-  const u = new URL(s);
-  if (!['http:', 'https:'].includes(u.protocol)) throw new Error('Base URL must use http:// or https://');
-  return u.toString().replace(/\/+$/, '');
-}
-
 function createModelEngine(wsDb, deps) {
   const { db, uid, safeJsonParse, audit } = wsDb;
-  const { getGeminiApiKey, GoogleGenAI, runtime } = deps;
-
-  // Reuse existing DPAPI-encrypted secrets.v2.json store inside Chibi!
+  const { getGeminiApiKey, GoogleGenAI } = deps;
   function getSecret(name) {
-    if (!name) return '';
-    if (name === 'provider:gemini') return String(getGeminiApiKey?.() || process.env.GEMINI_API_KEY || '');
-    try {
-      const fromRuntime = runtime?.options?.getSecret?.(name);
-      if (fromRuntime) return String(fromRuntime);
-    } catch {}
-    const envName = name.replace(/^provider:/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '_') + '_API_KEY';
-    return String(process.env[envName] || '');
-  }
-
-  function setSecret(name, value) {
-    if (!name) throw new Error('Provider has no secret slot.');
-    const v = String(value || '').trim();
-    if (runtime?.options?.setSecret) {
-      runtime.options.setSecret(name, v);
-      return true;
-    }
-    throw new Error('Secure secret store is unavailable.');
+    if (name !== 'provider:gemini') return locked();
+    return String(getGeminiApiKey?.() || process.env.GEMINI_API_KEY || '');
   }
 
   // Idempotent seed of defaults
@@ -172,24 +74,9 @@ function createModelEngine(wsDb, deps) {
     }
   }
   seed();
-
-  function rowToProvider(r) {
-    const secretVal = getSecret(r.secret_name);
-    const hasKey = r.locality === 'local' ? true : Boolean(secretVal);
-    return {
-      id: r.id,
-      displayName: r.display_name,
-      apiType: r.api_type,
-      baseUrl: r.base_url,
-      secretName: r.secret_name,
-      locality: r.locality,
-      enabled: Boolean(r.enabled),
-      capabilities: safeJsonParse(r.capabilities_json, ['text']),
-      hasKey,
-      keyHint: r.locality === 'local' ? 'local' : maskKey(secretVal),
-      updatedAt: r.updated_at
-    };
-  }
+  // Retain older catalog entries on disk without routing work to retired or unlisted IDs.
+  db.prepare("UPDATE ws_models SET modalities_json=? WHERE id=?").run(JSON.stringify(DEFAULT_MODELS[0].modalities),ids[0]);
+  db.prepare("UPDATE ws_routing SET primary_model_id=? WHERE primary_model_id='gemini:gemini-3.5-flash-lite'").run(ids[0]);
 
   function rowToModel(r) {
     return {
@@ -208,15 +95,14 @@ function createModelEngine(wsDb, deps) {
     };
   }
 
+  // Old provider rows stay on disk. Never use a database-supplied endpoint or secret slot.
   function listProviders() {
-    return db.prepare(`SELECT * FROM ws_providers ORDER BY locality ASC, display_name ASC`).all().map(rowToProvider);
+    return [{ ...DEFAULT_PROVIDERS[0], hasKey: Boolean(getSecret('provider:gemini')) }];
   }
-  function getProvider(id) {
-    const r = db.prepare(`SELECT * FROM ws_providers WHERE id = ?`).get(id);
-    return r ? rowToProvider(r) : null;
-  }
+  function getProvider(id) { return id === 'gemini' ? listProviders()[0] : null; }
+  const permitted = m => m.modelId !== 'gemini-3.5-flash-lite' && !/transcribe|computer-use|image|omni|embedding|tts|live/.test(m.modelId) && m.providerId === 'gemini' && geminiId(m.id) && m.id === 'gemini:' + m.modelId;
   function listModels(filter = {}) {
-    const rows = db.prepare(`SELECT * FROM ws_models ORDER BY provider_id ASC, tier ASC, display_name ASC`).all().map(rowToModel);
+    const rows = db.prepare(`SELECT * FROM ws_models ORDER BY provider_id ASC, tier ASC, display_name ASC`).all().map(rowToModel).filter(permitted);
     const provMap = new Map(listProviders().map((p) => [p.id, p]));
     return rows.map((m) => {
       const p = provMap.get(m.providerId);
@@ -232,6 +118,7 @@ function createModelEngine(wsDb, deps) {
     const r = db.prepare(`SELECT * FROM ws_models WHERE id = ?`).get(id);
     if (!r) return null;
     const m = rowToModel(r);
+    if (!permitted(m)) return null;
     const p = getProvider(m.providerId);
     return { ...m, provider: p, available: Boolean(p && p.enabled && p.hasKey && m.enabled) };
   }
@@ -239,7 +126,8 @@ function createModelEngine(wsDb, deps) {
     const rows = db.prepare(`SELECT * FROM ws_routing ORDER BY task_key ASC`).all();
     const out = {};
     for (const r of rows) {
-      out[r.task_key] = { primary: r.primary_model_id, fallback: safeJsonParse(r.fallback_json, []), updatedAt: r.updated_at };
+      const choices = [r.primary_model_id, ...safeJsonParse(r.fallback_json, [])].filter(id => getModel(id));
+      if (choices.length) out[r.task_key] = { primary: choices[0], fallback: choices.slice(1), updatedAt: r.updated_at };
     }
     return out;
   }
@@ -247,6 +135,7 @@ function createModelEngine(wsDb, deps) {
     const k = String(taskKey || '').trim().toLowerCase();
     if (!k) throw new Error('taskKey is required');
     const fb = Array.isArray(fallback) ? fallback.map(String).filter(Boolean).slice(0, 6) : [];
+    if (!primary || ![primary, ...fb].every(id => getModel(id))) return locked();
     db.prepare(`
       INSERT INTO ws_routing(task_key, primary_model_id, fallback_json, updated_at)
       VALUES (?, ?, ?, ?)
@@ -256,46 +145,7 @@ function createModelEngine(wsDb, deps) {
     return getRouting();
   }
 
-  function upsertProvider(input) {
-    const rawId = String(input.id || input.displayName || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-').slice(0, 40);
-    if (!rawId) throw new Error('Provider ID or name is required.');
-    const apiType = ['gemini', 'openai-compatible', 'anthropic-compatible'].includes(input.apiType) ? input.apiType : 'openai-compatible';
-    const baseUrl = input.baseUrl ? sanitizeBaseUrl(input.baseUrl) : (apiType === 'gemini' ? 'https://generativelanguage.googleapis.com' : '');
-    if (apiType !== 'gemini' && !baseUrl) throw new Error('baseUrl is required for OpenAI/Anthropic-compatible providers.');
-    const locality = /^https?:\/\/(127\.0\.0\.1|localhost|\:\:1)(:\d+)?(\/|$)/i.test(baseUrl) ? 'local' : (input.locality === 'local' ? 'local' : 'cloud');
-    const secretName = locality === 'local' && !input.apiKey ? (input.secretName || '') : (input.secretName || `provider:${rawId}`);
-    const capabilities = Array.isArray(input.capabilities) && input.capabilities.length ? input.capabilities.map(String) : ['text'];
-    const now = Date.now();
-    const enabled = input.enabled === undefined ? 1 : (input.enabled ? 1 : 0);
-    db.prepare(`
-      INSERT INTO ws_providers(id, display_name, api_type, base_url, secret_name, locality, enabled, capabilities_json, headers_json, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        display_name = excluded.display_name,
-        api_type = excluded.api_type,
-        base_url = excluded.base_url,
-        secret_name = excluded.secret_name,
-        locality = excluded.locality,
-        enabled = excluded.enabled,
-        capabilities_json = excluded.capabilities_json,
-        updated_at = excluded.updated_at
-    `).run(rawId, String(input.displayName || rawId).slice(0, 80), apiType, baseUrl, secretName, locality, enabled, JSON.stringify(capabilities), now, now);
-
-    if (typeof input.apiKey === 'string' && input.apiKey.trim()) {
-      setSecret(secretName || `provider:${rawId}`, input.apiKey.trim());
-    }
-    audit({ action: 'models.provider.upsert', target: rawId, detail: { apiType, baseUrl, locality, enabled: Boolean(enabled) } });
-    return getProvider(rawId);
-  }
-
-  function deleteProvider(id) {
-    if (['gemini', 'openai', 'anthropic', 'openrouter', 'ollama', 'lmstudio'].includes(id)) {
-      throw new Error('Built-in providers cannot be deleted — disable them instead.');
-    }
-    db.prepare(`DELETE FROM ws_providers WHERE id = ?`).run(id);
-    audit({ action: 'models.provider.delete', target: id });
-    return { ok: true };
-  }
+  const upsertProvider = locked, deleteProvider = locked, setSecret = locked;
 
   function upsertModel(input) {
     const providerId = String(input.providerId || '').trim();
@@ -303,6 +153,7 @@ function createModelEngine(wsDb, deps) {
     if (!providerId || !modelId) throw new Error('providerId and modelId are required.');
     if (!getProvider(providerId)) throw new Error(`Unknown provider: ${providerId}`);
     const id = String(input.id || `${providerId}:${modelId}`).slice(0, 120);
+    if (!permitted({ id, providerId, modelId })) return locked();
     const modalities = Array.isArray(input.modalities) && input.modalities.length ? input.modalities.map(String) : ['text'];
     const contextLimit = Math.max(512, Math.min(4000000, Number(input.contextLimit) || 32768));
     const maxOutput = Math.max(0, Math.min(262144, Number(input.maxOutput) || 4096));
@@ -335,12 +186,14 @@ function createModelEngine(wsDb, deps) {
   }
 
   function deleteModel(id) {
+    if (!getModel(id)) return locked();
     db.prepare(`DELETE FROM ws_models WHERE id = ?`).run(id);
     audit({ action: 'models.model.delete', target: id });
     return { ok: true };
   }
 
   function resolveCandidates(taskKey = 'chat', preferredModelId = '', requiredModality = 'text') {
+    if (preferredModelId && !getModel(preferredModelId)) return locked();
     const routing = getRouting();
     const r = routing[taskKey] || routing.chat || { primary: '', fallback: [] };
     const orderedIds = [];
@@ -350,57 +203,35 @@ function createModelEngine(wsDb, deps) {
       if (fb && !orderedIds.includes(fb)) orderedIds.push(fb);
     }
     const all = listModels({ modality: requiredModality, onlyAvailable: true });
-    for (const m of all) {
+    if (!orderedIds.length) for (const m of all) {
       if (!orderedIds.includes(m.id)) orderedIds.push(m.id);
     }
     return orderedIds.map((id) => getModel(id)).filter((m) => m && m.available && m.modalities.includes(requiredModality));
   }
 
-  // Real provider discovery for OpenAI-compatible endpoints (Ollama, LM Studio, OpenRouter, custom!)
   async function discoverProviderModels(providerId) {
-    const p = getProvider(providerId);
-    if (!p) throw new Error(`Unknown provider: ${providerId}`);
-    if (p.apiType !== 'openai-compatible') {
-      return { ok: true, providerId, models: listModels({ providerId }), note: 'Manual catalog used for this API type.' };
+    if (providerId !== 'gemini') return locked();
+    const apiKey = getSecret('provider:gemini');
+    if (!apiKey) throw new Error('Add a Gemini key in Settings.');
+    const pager = await new GoogleGenAI({ apiKey }).models.list();
+    const added = [];
+    for await (const entry of pager) {
+      const modelId = String(entry.name || '').replace(/^models\//, '');
+      if (!geminiId('gemini:' + modelId) || !entry.supportedActions?.includes('generateContent') ||
+          /audio|image|robotics|live|omni|tts|embedding|transcribe|computer-use|3\.5-flash-lite/.test(modelId)) continue;
+      if (!getModel('gemini:' + modelId)) added.push(upsertModel({ providerId, modelId, displayName: entry.displayName,
+        contextLimit: entry.inputTokenLimit, maxOutput: entry.outputTokenLimit, modalities: ['text'] }));
     }
-    const headers = { 'Accept': 'application/json' };
-    const key = getSecret(p.secretName);
-    if (key) headers.Authorization = `Bearer ${key}`;
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    try {
-      const resp = await fetch(`${p.baseUrl}/models`, { headers, signal: ctrl.signal });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const items = Array.isArray(json?.data) ? json.data : [];
-      const added = [];
-      for (const item of items.slice(0, 60)) {
-        const mid = String(item?.id || '').trim();
-        if (!mid) continue;
-        const m = upsertModel({
-          providerId,
-          modelId: mid,
-          displayName: item?.name || mid,
-          modalities: /vision|vl|gpt-4|gemini|claude|llava|pixtral|qwen.*vl/i.test(mid) ? ['text', 'vision'] : ['text'],
-          contextLimit: Number(item?.context_length || item?.context_window || 32768),
-          tier: /mini|lite|flash|haiku|small|7b|8b|3b/i.test(mid) ? 'fast' : /pro|opus|70b|405b|reasoning|o3/i.test(mid) ? 'deep' : 'balanced'
-        });
-        added.push(m);
-      }
-      return { ok: true, providerId, discovered: added.length, models: added };
-    } finally {
-      clearTimeout(t);
-    }
+    return { ok: true, discovered: added.length, models: listModels() };
   }
 
-  // Unified non-streaming & streaming invocation across Gemini, OpenAI-compatible, and Anthropic-compatible!
-  async function invokeSingleModel(model, { system = '', messages = [], temperature = 0.4, maxTokens = 2048, signal, onDelta }) {
+  async function invokeSingleModel(model, { search=false, system = '', messages = [], temperature = 0.4, maxTokens = 2048, signal, onDelta }) {
     const p = model.provider;
     const key = getSecret(p.secretName);
     if (p.locality !== 'local' && !key) {
       throw Object.assign(new Error(`Missing API key for ${p.displayName}`), { status: 401 });
     }
-    const timeoutMs = 45000;
+    const timeoutMs = 22000;
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     const abortLink = () => ctrl.abort();
@@ -417,19 +248,19 @@ function createModelEngine(wsDb, deps) {
           parts.push({ text: String(m.content || '') });
           return { role: m.role === 'assistant' ? 'model' : 'user', parts };
         });
-        if (onDelta && model.supportsStreaming) {
+        if (!search && onDelta && model.supportsStreaming) {
           const stream = await ai.models.generateContentStream({
             model: model.modelId,
             contents,
             config: {
-              ...(system ? { systemInstruction: system } : {}),
+              abortSignal: ctrl.signal, ...(system ? { systemInstruction: system } : {}),
               temperature,
               maxOutputTokens: Math.min(maxTokens, model.maxOutput || 8192)
             }
           });
           let full = '';
           for await (const chunk of stream) {
-            if (ctrl.signal.aborted) break;
+            ctrl.signal.throwIfAborted();
             const txt = chunk?.text || '';
             if (txt) { full += txt; onDelta(txt); }
           }
@@ -439,136 +270,35 @@ function createModelEngine(wsDb, deps) {
           model: model.modelId,
           contents,
           config: {
-            ...(system ? { systemInstruction: system } : {}),
+            ...(search?{tools:[{googleSearch:{}}]}:{}),
+            abortSignal: ctrl.signal, ...(system ? { systemInstruction: system } : {}),
             temperature,
             maxOutputTokens: Math.min(maxTokens, model.maxOutput || 8192)
           }
         });
         const text = String(out?.text || '');
         if (onDelta && text) onDelta(text);
-        return { text, usage: out?.usageMetadata || null };
+        const sources=(out?.candidates?.[0]?.groundingMetadata?.groundingChunks||[]).map(c=>c.web)
+          .filter(web=>web && /^https:\/\//i.test(web.uri)).slice(0,20).map(web=>({title:web.title,uri:web.uri}));
+        return { text, sources, usage: out?.usageMetadata || null };
       }
 
-      if (p.apiType === 'anthropic-compatible') {
-        const body = {
-          model: model.modelId,
-          max_tokens: Math.min(maxTokens, model.maxOutput || 4096),
-          temperature,
-          ...(system ? { system } : {}),
-          stream: Boolean(onDelta && model.supportsStreaming),
-          messages: messages.map((m) => ({
-            role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: m.imageBase64
-              ? [
-                  { type: 'image', source: { type: 'base64', media_type: m.imageMime || 'image/png', data: m.imageBase64 } },
-                  { type: 'text', text: String(m.content || '') }
-                ]
-              : String(m.content || '')
-          }))
-        };
-        const resp = await fetch(`${p.baseUrl}/messages`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-api-key': key,
-            'anthropic-version': '2023-06-01'
-          },
-          body: JSON.stringify(body),
-          signal: ctrl.signal
-        });
-        if (!resp.ok) {
-          const errTxt = await resp.text().catch(() => '');
-          throw Object.assign(new Error(errTxt || `HTTP ${resp.status}`), { status: resp.status });
-        }
-        if (body.stream && resp.body) {
-          return await readSseText(resp.body, (j) => (j?.type === 'content_block_delta' ? (j?.delta?.text || '') : ''), onDelta, ctrl.signal);
-        }
-        const json = await resp.json();
-        const text = Array.isArray(json?.content) ? json.content.map((c) => c.text || '').join('') : '';
-        if (onDelta && text) onDelta(text);
-        return { text, usage: json?.usage || null };
-      }
-
-      // OpenAI-compatible (OpenAI, OpenRouter, Ollama, LM Studio, vLLM, Groq, DeepSeek, custom base URL!)
-      const oaiMessages = [];
-      if (system) oaiMessages.push({ role: 'system', content: system });
-      for (const m of messages) {
-        if (m.imageBase64) {
-          oaiMessages.push({
-            role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: [
-              { type: 'text', text: String(m.content || '') },
-              { type: 'image_url', image_url: { url: `data:${m.imageMime || 'image/png'};base64,${m.imageBase64}` } }
-            ]
-          });
-        } else {
-          oaiMessages.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') });
-        }
-      }
-      const headers = { 'Content-Type': 'application/json' };
-      if (key) headers.Authorization = `Bearer ${key}`;
-      const body = {
-        model: model.modelId,
-        messages: oaiMessages,
-        temperature,
-        max_tokens: Math.min(maxTokens, model.maxOutput || 4096),
-        stream: Boolean(onDelta && model.supportsStreaming)
-      };
-      const resp = await fetch(`${p.baseUrl}/chat/completions`, {
-        method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal
-      });
-      if (!resp.ok) {
-        const errTxt = await resp.text().catch(() => '');
-        throw Object.assign(new Error(errTxt || `HTTP ${resp.status}`), { status: resp.status });
-      }
-      if (body.stream && resp.body) {
-        return await readSseText(resp.body, (j) => j?.choices?.[0]?.delta?.content || '', onDelta, ctrl.signal);
-      }
-      const json = await resp.json();
-      const text = String(json?.choices?.[0]?.message?.content || '');
-      if (onDelta && text) onDelta(text);
-      return { text, usage: json?.usage || null };
+      return locked();
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener?.('abort', abortLink);
     }
   }
 
-  async function readSseText(streamBody, extractDelta, onDelta, signal) {
-    const reader = streamBody.getReader();
-    const decoder = new TextDecoder();
-    let buf = '';
-    let full = '';
-    while (!signal?.aborted) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += decoder.decode(value, { stream: true });
-      const lines = buf.split(/\r?\n/);
-      buf = lines.pop() || '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
-        const data = trimmed.slice(5).trim();
-        if (!data || data === '[DONE]') continue;
-        try {
-          const j = JSON.parse(data);
-          const delta = extractDelta(j);
-          if (delta) { full += delta; onDelta?.(delta); }
-        } catch {}
-      }
-    }
-    return { text: full, usage: null };
-  }
-
-  // Unified generate with automatic provider fallback & structured attempt trace!
-  async function generate({ task = 'chat', modelId = '', modality = 'text', system = '', messages = [], temperature = 0.4, maxTokens = 2048, allowFallback = true, signal, onDelta, onAttempt }) {
+  async function generate({ search=false, task = 'chat', modelId = '', modality = 'text', system = '', messages = [], temperature = 0.4, maxTokens = 2048, allowFallback = true, signal, onDelta, onAttempt }) {
     const hasImg = messages.some((m) => Boolean(m.imageBase64));
     const reqModality = hasImg ? 'vision' : modality;
     const candidates = resolveCandidates(task, modelId, reqModality);
+    if (!allowFallback && modelId && candidates[0]?.id!==modelId) return locked();
     if (!candidates.length) {
-      throw new Error(`No enabled & configured model supports "${reqModality}". Add an API key or enable a local provider in Models.`);
+      throw new Error(`No enabled & configured model supports "${reqModality}". Add your Gemini key in Settings.`);
     }
-    const tryList = allowFallback ? candidates : [candidates[0]];
+    const tryList = allowFallback ? candidates.slice(0,3) : [candidates[0]];
     const trace = [];
     for (const model of tryList) {
       if (signal?.aborted) throw new Error('Cancelled');
@@ -576,11 +306,12 @@ function createModelEngine(wsDb, deps) {
       let emitted = false;
       const wrappedDelta = onDelta ? (chunk) => { emitted = true; onDelta(chunk, model); } : undefined;
       try {
-        const out = await invokeSingleModel(model, { system, messages, temperature, maxTokens, signal, onDelta: wrappedDelta });
+        const out = await invokeSingleModel(model, { search, system, messages, temperature, maxTokens, signal, onDelta: wrappedDelta });
+        if (!out.text?.trim()) throw new Error('Gemini returned no content.');
         const entry = { providerId: model.providerId, modelId: model.id, ok: true, latencyMs: Date.now() - t0 };
         trace.push(entry);
         onAttempt?.(entry);
-        return { ok: true, text: out.text, usage: out.usage, modelId: model.id, providerId: model.providerId, displayName: model.displayName, trace };
+        return { ok: true, text: out.text, sources:out.sources, usage: out.usage, modelId: model.id, providerId: model.providerId, displayName: model.displayName, trace };
       } catch (err) {
         const norm = normalizeApiError(model.providerId, model.modelId, err);
         const entry = { providerId: model.providerId, modelId: model.id, ok: false, latencyMs: Date.now() - t0, error: norm };

@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const http = require('node:http');
 
 const { createWorkspaceDb, redactSecrets } = require('../dist/workspace/db.cjs');
 const { createModelEngine } = require('../dist/workspace/models.cjs');
@@ -47,59 +46,36 @@ describe('Chibi AI Workspace backend suite', () => {
     }
   });
 
-  it('model engine handles custom OpenAI-compatible SSE streaming and 429 fallback', async () => {
+  it('keeps streaming, fallback, stored overrides and secret slots Gemini-only', async () => {
     const dir = makeTempDir();
-    const secrets = new Map();
-    const server = http.createServer((req, res) => {
-      let body = '';
-      req.on('data', (c) => { body += c; });
-      req.on('end', () => {
-        if (req.url === '/fail/chat/completions') {
-          res.writeHead(429, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ error: { message: 'RESOURCE_EXHAUSTED quota' } }));
-        }
-        if (req.url === '/ok/chat/completions') {
-          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-          res.write('data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n');
-          res.write('data: {"choices":[{"delta":{"content":"Workspace!"}}]}\n\n');
-          res.write('data: [DONE]\n\n');
-          return res.end();
-        }
-        res.writeHead(404); res.end();
-      });
-    });
-    await new Promise((r) => server.listen(0, '127.0.0.1', r));
-    const port = server.address().port;
-    let wsDb;
+    const wsDb = createWorkspaceDb(dir);
+    const calls = [];
+    class Gemini {
+      models = { async *generateContentStream({ model }) {
+        calls.push(model);
+        if (calls.length === 1) throw Object.assign(new Error('quota'), { status: 429 });
+        yield {text: 'Hello '}; yield {text: 'Workspace!'};
+      }};
+    }
     try {
-      wsDb = createWorkspaceDb(dir);
-      const models = createModelEngine(wsDb, {
-        getGeminiApiKey: () => '',
-        GoogleGenAI: class {},
-        runtime: { options: { getSecret: (k) => secrets.get(k) || '', setSecret: (k, v) => secrets.set(k, v) } }
-      });
-      models.upsertProvider({ id: 'p-fail', displayName: 'Fail Mock', apiType: 'openai-compatible', baseUrl: `http://127.0.0.1:${port}/fail`, enabled: true });
-      models.upsertProvider({ id: 'p-ok', displayName: 'OK Mock', apiType: 'openai-compatible', baseUrl: `http://127.0.0.1:${port}/ok`, enabled: true });
-      models.upsertModel({ providerId: 'p-fail', modelId: 'm1', displayName: 'Fail Model' });
-      models.upsertModel({ providerId: 'p-ok', modelId: 'm2', displayName: 'OK Model' });
-      models.setRouting('chat', 'p-fail:m1', ['p-ok:m2']);
-
+      const models = createModelEngine(wsDb, { getGeminiApiKey: () => 'unit-test', GoogleGenAI: Gemini });
+      wsDb.db.exec("UPDATE ws_providers SET api_type='other', base_url='https://example.org', secret_name='other'");
+      wsDb.db.exec("UPDATE ws_routing SET primary_model_id='other:foo'");
+      assert.equal(models.getProvider('gemini').apiType, 'gemini');
+      assert.deepEqual(models.listProviders().map(p => p.id), ['gemini']);
+      assert.throws(() => models.upsertProvider({id:'other'}), /Gemini/);
+      assert.throws(() => models.getSecret('other'), /Gemini/);
+      assert.throws(() => models.setRouting('chat', 'other:foo'), /Gemini/);
+      await assert.rejects(models.generate({modelId:'other:foo'}), /Gemini/);
       const chunks = [];
-      const out = await models.generate({
-        task: 'chat',
-        messages: [{ role: 'user', content: 'hi' }],
-        onDelta: (t) => chunks.push(t)
-      });
-      assert.equal(out.ok, true);
+      const out = await models.generate({ messages:[{role:'user', content:'hi'}], onDelta: t => chunks.push(t) });
       assert.equal(out.text, 'Hello Workspace!');
-      assert.equal(out.modelId, 'p-ok:m2');
-      assert.equal(out.trace.length, 2);
+      assert.equal(calls.length, 2);
+      assert.ok(calls.every(m => m.startsWith('gemini-')));
       assert.equal(out.trace[0].error.code, 'RATE_LIMIT');
       assert.deepEqual(chunks, ['Hello ', 'Workspace!']);
     } finally {
-      server.close();
-      try { wsDb?.db?.close(); } catch {}
-      fs.rmSync(dir, { recursive: true, force: true });
+      wsDb.db.close(); fs.rmSync(dir, { recursive:true, force:true });
     }
   });
 
@@ -171,16 +147,28 @@ describe('Chibi AI Workspace backend suite', () => {
       assert.ok(/No API key/i.test(img.error));
       const d3 = await studios.generate3D({ prompt: 'lamp' });
       assert.equal(d3.ok, false);
-      assert.ok(/No 3D generation provider/i.test(d3.error));
+      assert.ok(/No API key configured for Gemini/i.test(d3.error));
 
       const task = await agents.createAndPlanTask({
         objective: 'Check desktop windows',
         steps: [{ title: 'List open windows', agentId: 'agent-computer', parallelGroup: 0, toolName: 'desktop.windows' }],
         autoRun: false
       });
+      const blocked = await agents.runTask(task.id);
+      assert.equal(blocked.status,'failed');
+      assert.match(blocked.error,/permission/);
+      desktop.setPermissions({screen:true});
       const finished = await agents.runTask(task.id);
       assert.equal(finished.status, 'done');
       assert.ok(finished.steps[0].output.includes('Notes'));
+      const research=await agents.createAndPlanTask({objective:'Research products in a spreadsheet',autoRun:false});
+      let sources=[];
+      models.generate=async input=>input.search?{ok:true,text:'Example',sources}:{ok:true,text:'[["Product","Cost"],["Example",123]]'};
+      assert.match((await agents.runTask(research.id)).error,/sources/);
+      sources=[{title:'Product',uri:'https://example.org'}];
+      const done=await agents.runTask(research.id);
+      assert.equal(done.status,'done');
+      assert.equal(done.steps[1].output,'"Product","Cost"\r\n"Example","123"');
     } finally {
       try { wsDb?.db?.close(); } catch {}
       fs.rmSync(dir, { recursive: true, force: true });

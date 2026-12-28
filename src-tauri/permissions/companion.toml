@@ -12,6 +12,8 @@ commands.allow = [
   "move_companion",
   "list_windows",
   "open_settings",
+  "open_workspace",
+  "set_overlay",
   "open_external_url",
   "set_auto_start",
   "get_auto_start",
@@ -19,3 +21,8 @@ commands.allow = [
   "reopen_setup",
   "quit_app"
 ]
+
+[[permission]]
+identifier = "allow-workspace"
+description = "Consume requests in the native workspace and control the overlay"
+commands.allow = ["take_workspace_request", "set_overlay", "open_settings"]
