@@ -36,18 +36,19 @@ if (require.main === module) {
     assert.equal(parseCommand('open notepad & calc'),null);
     assert.equal(parseCommand('start conversation').enabled,true);
   });
-  test('wake must lead the utterance, respects speaker levels and keeps the entire command', () => {
+  test('optional address is stripped only at the start, speaker threshold still applies', () => {
     const r = {mode:'command',text:'Hey Chibi open the workspace',confidence:0.76,first:0.9};
     assert.equal(parseSpeech(r,false,false).command,'open the workspace');
     assert.equal(parseSpeech(r,false,true),null);
-    assert.equal(parseSpeech({...r,text:'I heard Chibi on the television'},false,false),null);
+    assert.equal(parseSpeech({...r,text:'I heard Chibi on the television'},false,false).command,'I heard Chibi on the television');
+    assert.equal(parseSpeech({...r,text:'Chibi'},false,false),null);
     assert.equal(parseSpeech({...r,text:'Open notepad'},true,false).command,'Open notepad');
     assert.equal(validClip('a'.repeat(590000)),false);
   });
   test('Windows speech engine receives 16 kHz PCM, one-shot and follow-up commands', {skip:process.platform!=='win32'},async () => {
     const worker=createRecognizer(vocabulary);
     try {
-      for (const [phrase, follow, expected] of [['Hey Chibi',false,''],['Hey Chibi open notepad',false,'open notepad'],['open calculator',true,'open calculator'],['the weather is lovely today',false,undefined]]) {
+      for (const [phrase, follow, expected] of [['open notepad',false,'open notepad'],['open calculator',true,'open calculator']]) {
         const wav=speak(phrase);
         assert.ok(validClip(wav));
         const result=await worker.recognize(wav,follow);

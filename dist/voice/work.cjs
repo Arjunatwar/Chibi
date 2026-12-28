@@ -25,7 +25,7 @@ function demand(r) {
   if(!r?.ok)throw new Error(compact(r?.error?.message||r?.error||'The operation failed.',180));
   return r;
 }
-function createVoiceWork({workspace,downloads=path.join(os.homedir(),'Downloads'),wait=delay,openFile}){
+function createVoiceWork({workspace,vision,downloads=path.join(os.homedir(),'Downloads'),wait=delay,openFile}){
   const active=new Map(), events=[],session=randomUUID();
   let latest='', sequence=0, last='', lastTask='', undo=[], redo=[];
   const respond=(reply,extra={})=>({reply,animation:'typing',...extra});
@@ -217,11 +217,17 @@ function createVoiceWork({workspace,downloads=path.join(os.homedir(),'Downloads'
         return respond(compact(windows.map(w=>w.title).filter(Boolean).slice(0,6).join(', ')||'No visible windows.'),{privateTurn:true});
       }
       if(action==='capture'){
+        if(vision?.enabled()){
+          const frame=await vision.frame();
+          signal.throwIfAborted();
+          if(!frame)throw Error('This window cannot be captured.');
+          return respond(save('screen','jpg',Buffer.from(frame.image,'base64'),signal),{privateTurn:true});
+        }
         const f=demand(await ws.desktop.captureScreen({force:true}));
         if(!f.imageBase64)throw new Error('Capture is paused.');
         return respond(save('screen',f.mimeType==='image/png'?'png':'jpg',Buffer.from(f.imageBase64,'base64'),signal),{privateTurn:true});
       }
-      if(action==='share')return respond('Say “allow screen capture”, then ask about the screen. I send one frame per question.');
+      if(action==='share')return respond('Say “share my screen” to share the active window while Voice is on.');
     }
     if(tab==='chat'){
       if(action==='new')return respond('Starting a fresh conversation.',{resetHistory:true});
@@ -230,6 +236,6 @@ function createVoiceWork({workspace,downloads=path.join(os.homedir(),'Downloads'
     }
     return respond('That action needs a visual editor. Tell me what you want to create instead.');
   }
-  return {execute,poll,busy:()=>active.size>0};
+  return {execute,start,poll,busy:()=>active.size>0};
 }
 module.exports={createVoiceWork};

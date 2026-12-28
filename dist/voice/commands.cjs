@@ -35,9 +35,9 @@ const vocabulary = [...new Set([
   ...['open','launch','show'].flatMap(v => [...Object.keys(tabs), ...Object.keys(sites), 'settings','overlay','notepad',
     'calculator','chrome','firefox','edge','file explorer','downloads','paint','spotify','word','excel',
     'visual studio code','discord','whatsapp','steam'].map(k => v + ' ' + k)),
-  'use monitor one','use monitor two','use default screen','open my results','show last result','stay here','stop roaming','start roaming','cancel task','climb down','always live','enable always live','turn off live','wake word mode','go to sleep','stop live','move left','move right','move to the center','get bigger','get smaller',
+  'use monitor one','use monitor two','use default screen','open my results','show last result','stay here','stop roaming','start roaming','cancel task','climb down','always live','enable always live','turn off live','who are you','what is your name','turn on voice mode','turn off voice mode','go to sleep','stop live','move left','move right','move to the center','get bigger','get smaller',
   'start gemini live','end gemini live','voice on','voice off','speak','be quiet','stop talking','stop listening','start conversation','end conversation',
-  'dance to this music','dance to any music','stop dancing','describe my screen','what is on my screen','check the weather','what is the weather','where am I','disable location',
+  'dance to this music','dance to any music','stop dancing','describe my screen','what is on my screen','what do you see','stop sharing my screen','share my screen','turn off computer control','check the weather','what is the weather','where am I','disable location',
   'yes','allow location','enable location','book movie tickets','use my location','book my show','district','p v r','amazon','flipkart','choose product one',
   'choose product two','choose product three','add to cart','pay now','confirm cart','confirm selection','confirm payment',
   'open notepad and write a summary of this conversation','open my downloads folder and organize the files into folders based on their types',
@@ -54,6 +54,14 @@ function parseCommand(raw) {
   const workspace = (tab, action = '', value = '') => ({ type:'workspace', tab, action, value });
   const desktop = (action, args, reply, confirm = false) => ({ type:'desktop', action, args, reply, confirm });
   const tool = (name, args, reply, confirm = false) => ({ type:'tool', name, args, reply, confirm });
+  if (/^(?:(?:hey )?chibi[, ]+)?(?:who (?:are|r) (?:you|u)|who is this|what(?: is|'s|’s|s) your name|tell me your name|introduce yourself|tum kaun ho|aap kaun ho|tumhara naam kya hai)(?: chibi)?$/.test(key))return {type:'identity'};
+  if (/^(?:turn (?:on|off) voice mode|voice mode (?:on|off)|(?:enable|disable|start|stop) voice(?: mode)?)$/.test(key))return {type:'voice',enabled:/\bon\b|^enable|^start/.test(key)};
+  if (/^(?:stop sharing(?: (?:my |the )?screen)?|stop screen sharing|turn off screen sharing)$/.test(key))return {type:'screen',mode:'stop'};
+  if (/^(?:share (?:my |the )?screen|start screen sharing|turn on screen sharing)$/.test(key))return {type:'screen',mode:'allow',confirm:true};
+  if (/^(?:enable|disable|turn on|turn off|stop) computer control$/.test(key))return {type:'control',enabled:/^enable|^turn on/.test(key),confirm:/^enable|^turn on/.test(key)};
+  const task=text.match(/^(?:use (?:my |the )?(?:computer|mouse and keyboard) to|on (?:my |the |this )?(?:screen|window|page)|in (?:this|the current) (?:window|app)|take control and|do this for me)[:, ]+(.+)$/i);
+  if(task)return {type:'computerTask',goal:task[1]};
+  if(/^(?:scroll (?:up|down)|move (?:the )?(?:mouse|pointer) (?:over|onto)|hover (?:over|on)|click .+ (?:and |then )|type .+ (?:in|into) (?:the|this) )/i.test(text))return {type:'computerTask',goal:text};
   if (/^(?:emergency stop|stop(?: everything| now)?|halt)$/.test(key)) return { type:'stop' };
   if (/^(?:cancel|cancel (?:my |the )?(?:task|job|work)|never mind|nevermind|no|interrupt)$/.test(key)) return { type:'cancel' };
   if (/^resume (?:control|computer control|automation)$/.test(key)) return { type:'resume' };
@@ -65,7 +73,7 @@ function parseCommand(raw) {
     return {type:'voice', enabled:/^(turn on voice|voice on|speak|unmute|talk to me)$/.test(key)};
   if (/^(?:start|activate|enable|resume|turn on) (?:gemini )?(?:always )?live(?: mode)?$|^(?:always live|go live)$/.test(key))
     return {type:'live',enabled:true,confirm:true};
-  if (/^(?:(?:end|disable|stop|pause|turn off) (?:gemini )?(?:always )?live(?: mode)?|wake word mode|go to sleep)$/.test(key))
+  if (/^(?:(?:end|disable|stop|pause|turn off) (?:gemini )?(?:always )?live(?: mode)?|go to sleep)$/.test(key))
     return {type:'live',enabled:false};
   if (/^(?:stay (?:here|there|still)|stop roaming|start roaming|roam around|walk around)$/.test(key))
     return {type:'roam',enabled:/^(?:start|roam|walk)/.test(key)};
@@ -108,12 +116,22 @@ function parseCommand(raw) {
   ]) {
     if ((m=text.match(pattern))) return { ...workspace(tab, action, m[1]), confirm:['generate','run'].includes(action) };
   }
-  if ((m=text.match(/^(?:describe my screen|what(?: is|'s) on my screen|ask about my screen[: ,]+(.+))$/i)))
+  if ((m=text.match(/^(?:describe (?:my|this|the) (?:screen|window)|what (?:do|can) you see(?: on my screen)?|what am i doing(?: right now)?|what(?: is|'s) on my screen|ask about my screen[: ,]+(.+))$/i)))
     return {type:'screenQuestion',question:m[1]};
-  if ((m=text.match(/^(?:open|launch) (?:windows )?notepad and (?:write|type|put)(?: down)? (.+)$/i))) {
+  if ((m=text.match(/^(?:open|launch) (?:windows )?notepad (?:and |then |and then )(?:write|type|put)(?: down)? (.+)$/i))) {
     const summary=/^(?:a |the )?summary of (?:this|our|the) (?:conversation|chat)$/i.test(m[1]);
     return {type:'note',summary,text:summary?'':m[1],confirm:true};
   }
+  // A foreground task can follow a named application only after a window match.
+  const chain=text.match(/^((?:open|launch|switch to) [\p{L}\d][\p{L}\d +.-]{0,65}?),?\s+(?:and\s+)?then\s+(.+)$/iu);
+  if(chain){
+    const first=/\bthen\b/i.test(chain[1])?null:parseCommand(chain[1]);
+    const goal=chain[2].replace(/^use (?:my |the )?computer to /i,'');
+    if(first?.type==='desktop'&&['app.launch','window.focus'].includes(first.action)&&!first.confirm&&
+      /^(?:find .+ (?:on|in) (?:this|the) (?:page|document|window)|scroll (?:up|down)|hover over |click .+ (?:and |then )|search (?:this|the) (?:page|document) for )/i.test(goal))
+      return {type:'sequence',steps:[first,{type:'computerTask',goal}]};
+  }
+  if(/^find .+ (?:on|in) (?:this|the) (?:page|document)$/i.test(text))return {type:'computerTask',goal:text};
   // Only explicitly ordered independent actions are eligible. Never split dictated data,
   // merchant flows, keypresses, model requests or an action requiring confirmation.
   if(/^(?:open|launch|show|switch to|move|wave|jump|spin|stand up)\b/i.test(text) && /\bthen\b/i.test(text)){

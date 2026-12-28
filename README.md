@@ -19,11 +19,13 @@ Chibi is a tray-only, always-on-top 3D desktop companion built with **Tauri v2 (
 
 ---
 
-## Hands-free voice in 1.3
+## Voice and screen control in 1.4
 
-Enable **Hands-free Gemini Live** from Settings or the tray. Chibi connects automatically when she starts and listens for requests without a wake phrase. With Live enabled, detected speech including nearby voices can be transmitted to Google. Usage limits and charges may apply. Say “wake word mode” to disconnect or “stop listening” to release the microphone.
+Turn on **Voice** in Settings or from the tray. Speak directly to Chibi. Say “voice off” to release the microphone or type “voice on” to reconnect. For help in a supported application, enable **Share active window** and **Computer control**, bring the window forward and say “Use my computer to find tulips in this document”. Chibi checks the foreground window before each step. Say “stop sharing my screen” to revoke sharing. Press **Esc** to stop Voice and tracked work.
 
-Try “move to the center then wave”, “add a note picnic ideas”, “research laptops under 80000 INR and make a spreadsheet”, or “task status”. The companion calls the underlying services directly and reports completion. Files are saved under Downloads → Chibi. Use Saved work in Settings for optional visual review.
+Detected speech and shared snapshots go to Google. Nearby voices can be picked up, and private content can appear in snapshots. Turn sharing off before opening sensitive material. Usage limits and charges may apply.
+
+Try “move to the center then wave”, “add a note picnic ideas”, “research laptops under 80000 INR and make a spreadsheet”, or “task status”. The companion calls the underlying services directly and reports completion. Files are saved under Downloads → Chibi. Use Settings → More options → Review for optional visual review.
 
 [Voice commands and checkout](docs/VOICE.md) · [Feature coverage and known limitations](docs/WORKSPACE-AUDIT.md)
 
@@ -50,9 +52,9 @@ Try “move to the center then wave”, “add a note picnic ideas”, “resear
 - **Fullscreen & game auto-pause:** Detects Direct3D fullscreen, presentation mode, and monitor-filling windows via `SHQueryUserNotificationState` + monitor bounds, hiding Chibi and suspending `requestAnimationFrame` and microphone capture until you exit.
 
 ### AI Brain, Voice & Privacy
-- **Two listening modes** let you switch between hands-free Gemini Live and a local Windows wake phrase. Local follow-ups and confirmation prompts use the same microphone. Confirmations come from the user, never from a model tool call.
+- **Voice** connects to Gemini Live automatically when enabled. Local Windows speech handles private confirmations. A model cannot approve its own actions.
 - **Browser curiosity & on-demand tips:** Silently checks active browser window titles only (zero history, extensions, or sensitive queries) to occasionally ask what is on your mind. Suggestions appear strictly when you ask for them.
-- **Clean consumer tray & crisp 100% cap:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. The system tray includes chat, Live and wake-word controls, Settings and Quit. Scale caps at `100%` so textures never stretch or pixelate.
+- **Clean consumer tray & crisp 100% cap:** `skipTaskbar: true`, `WS_EX_TOOLWINDOW` enforced, `WS_EX_APPWINDOW` stripped. The system tray includes chat, Voice and stop-sharing controls, Settings and Quit. Scale caps at `100%` so textures never stretch or pixelate.
 - **Editorial studio UI & reliability:** Matching studio palette across Setup, Settings, and companion bubbles, with security headers (`nosniff`, `DENY`, `Referrer-Policy`), structured JSON logs, rate limits (`429` + `Retry-After`), and Gemini API timeouts.
 - **Bring your own Gemini key:** On first launch, Chibi waves from the left side of the setup window while asking for your Gemini API key (with a direct link to Google AI Studio) and whether you want her to start with Windows. After setup, she drops onto the taskbar.
 - **Screen questions** require permission. Chibi can send the selected frame to Gemini when you ask about the display.
@@ -96,7 +98,7 @@ chibi/
 │   ├── companion.html            # Transparent 340x420 overlay window UI
 │   ├── setup.html                # First-run setup (live 3D Chibi + API key + autostart)
 │   ├── settings.html             # Consumer Settings window
-│   ├── companion-backend.cjs     # Express routes: Gemini chat, STT wake word, Win32 windows/icons, weather consent
+│   ├── companion-backend.cjs     # Express routes: Gemini chat, voice and screen permissions, Win32 windows/icons, weather consent
 │   ├── server.cjs                # Bundled Node.js host and local WebSocket gateway
 │   ├── voice/                    # Gemini Live, command routing, local confirmation, checkout and background work
 │   ├── workspace/                # Shared desktop, memory, research, media and project services
@@ -152,7 +154,7 @@ chibi/
 ## Privacy & Safety Notes
 - **Local-first:** All configuration, icon position backups, and API keys live on your PC only.
 - **No background typing tracking:** Chibi brings out her keyboard strictly when you explicitly ask her to write, type, or press Enter.
-- **Music analysis** uses local WASAPI loopback and FFT. Microphone input is separate. In wake mode, free-form questions can go to Gemini after activation. In Live mode, speech can go to Google without a wake word. A muted speaking voice does not disable the microphone.
+- **Music analysis** uses local WASAPI loopback and FFT. Voice uses a separate microphone. Switching Voice off stops listening and disconnects the shared screen.
 - **Control and consent** include separate screen and approximate location permissions. External messages, changes to files, cart actions and payment requests have explicit confirmation steps. Review the merchant page before confirming a purchase.
 - **Binary helpers excluded:** Large helper executables (`bin/`, compiled `.exe`/`.bin` installers) are excluded from git history and will be packaged cleanly when public releases begin.
 

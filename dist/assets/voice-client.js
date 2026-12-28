@@ -20,7 +20,7 @@ export function encodeWav16k(samples, srcRate) {
   return btoa(bin);
 }
 
-// One microphone for wake detection, follow-up turns and optional Gemini Live.
+// One microphone for Voice and private local confirmations.
 export function createListener({encode, state, reply, report, live, pcm, warning}) {
   let transmitting=null;
   let ctx, stream, proc, starting = false, generation = 0, retryAfter = 0;

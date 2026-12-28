@@ -1,6 +1,6 @@
 [package]
 name = "kira-companion"
-version = "1.3.0"
+version = "1.4.0"
 description = "KIRA Companion - Lightweight 3D Gemini Desktop Companion"
 edition = "2021"
 

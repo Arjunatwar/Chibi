@@ -71,6 +71,29 @@ async function checkHandsFree(browser,base,errors){
       console.log('Rendered',tab);
       if(tab==='models')assert.equal(await p.locator('#ws-global-model option').evaluateAll(os=>os.every(o=>o.value.startsWith('gemini:'))),true);
     }
+    const options=await browser.newPage({viewport:{width:820,height:640}});
+    try{
+      const data={voiceMode:false,screenSharing:false,computerControl:false,autoStart:true,characterId:'mochi',scale:.72};
+      await options.route('**/api/**',route=>{
+        if(route.request().method()==='POST')Object.assign(data,route.request().postDataJSON());
+        return route.fulfill({json:{ok:true,hasApiKey:true,state:data}});
+      });
+      await options.goto(base+'/settings.html');
+      await options.waitForSelector('#autoStart:checked');
+      assert.equal(await options.locator('#computerControl').isDisabled(),true);
+      for(const key of ['voiceMode','screenSharing','computerControl']){
+        await options.locator('#'+key).check();
+        await options.waitForFunction(k=>document.getElementById(k).checked,key);
+      }
+      await options.waitForTimeout(300);
+      assert.ok(data.voiceMode&&data.screenSharing&&data.computerControl);
+      assert.doesNotMatch(await options.locator('body').innerText(),/wake word|gemini live/i);
+      assert.ok(await options.evaluate(()=>document.querySelector('summary').getBoundingClientRect().bottom<innerHeight));
+      if(process.env.CHIBI_TEST_PREVIEW)await options.screenshot({path:process.env.CHIBI_TEST_PREVIEW});
+      await options.locator('#voiceMode').uncheck();await options.waitForTimeout(150);
+      assert.equal(data.voiceMode,false);
+      console.log('Settings permissions and compact layout verified on local fixtures.');
+    }finally{await options.close();}
     await p.goto(base+'/settings.html');
     await p.locator('#characterId').waitFor();
     await p.waitForTimeout(450);

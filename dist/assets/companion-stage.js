@@ -8,7 +8,7 @@ import { createListener, encodeWav16k } from './voice-client.js';
 // - On-demand 3D keyboard (ONLY comes out when you explicitly ask Chibi to type/write/press Enter!)
 // - Live global cursor tracking & reactions (headpat rubs, swooshes, curious peeks!)
 // - Proper perched actions (legs stay bent cleanly over window titlebar when reading/typing!)
-// - Alexa-style "Chibi" wake-word listener (text-bubble replies until you ask her to speak!)
+// - Voice mode with a single microphone and local confirmations.
 
 const WIN_W = 340;
 const WIN_H = 420;
@@ -389,7 +389,7 @@ async function loadChibiModel() {
       Object.assign(bonesByName,mochi.bones);
       chibiRoot.add(mochi.root);
       chibiReady = true;
-      showBubble(state.listenEnabled ? state.alwaysLive?'Hi! I’m ready for voice requests.':'Hi! Say “Chibi” to wake me.' : 'Hi! Listening is off in Settings.', 'curious', '', 3300);
+      showBubble(state.listenEnabled ? 'Hi! I’m Chibi. How can I help?' : 'Hi! You can turn Voice on from my menu.', 'curious', '', 3300);
       reportHitRects(true);
       return;
     }
@@ -452,7 +452,7 @@ async function loadChibiModel() {
     skinned.bind(new THREE.Skeleton(bones));
     chibiRoot.add(skinned);
     chibiReady = true;
-    showBubble('Hey! Say "Chibi" anytime~', 'curious', '👂', 3400);
+    showBubble('Hi! I’m Chibi. How can I help?', 'curious', '👂', 3400);
     reportHitRects(true);
   } catch (err) {
     showBubble(`Model error: ${String(err.message || err)}`, 'angry', '❗', 8000);
@@ -1284,7 +1284,7 @@ function clearMotions(){
 }
 function applyBackendReply(data, sourceTranscript = null) {
   if (data?.empty) return;
-  if (!data?.ok) { showBubble(data?.error || 'Could not reach Gemini.', 'sad', '💧', 4800); return; }
+  if (!data?.ok) { showBubble(data?.error || 'I couldn’t connect.', 'sad', '💧', 4800); return; }
   if (data.followUpSeconds !== undefined) state.followUpUntil = data.followUpSeconds > 0 ? performance.now() + data.followUpSeconds * 1000 : 0;
   if (data.resetHistory)state.history=[];
   if (!data.privateTurn && sourceTranscript) state.history.push({ role: 'user', text: sourceTranscript });
@@ -1484,12 +1484,13 @@ async function syncSettings() {
     }
     if (state.characterId && state.characterId !== st.characterId) { location.reload(); return; }
     state.characterId=st.characterId;
-    state.listenEnabled=Boolean(st.listenEnabled && st.setupComplete);
-    state.voiceEnabled=Boolean(st.voiceEnabled);
-    state.alwaysLive=Boolean(st.alwaysLive);
-    if (!state.listenEnabled || !state.alwaysLive) stopLive();
+    state.listenEnabled=Boolean((st.voiceMode??st.alwaysLive) && st.setupComplete);
+    state.voiceEnabled=state.alwaysLive=state.listenEnabled;
+    state.screenSharing=!!st.screenSharing;
+    if(!state.listenEnabled){stopLive();listener.stop();}
     if (!state.voiceEnabled) window.speechSynthesis?.cancel();
-    void listener.start();
+    if(state.listenEnabled)void listener.start();
+    paintLive();
   } catch {}
 }
 
@@ -1617,7 +1618,7 @@ async function pollTelemetry() {
   } catch {}
 }
 
-// --- Always-On Alexa-Style "Chibi" Wake-Word Listener ---
+// --- Voice and local confirmations ---
 
 
 const post = (url,body) => fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -1645,7 +1646,7 @@ const listener=createListener({
 });
 
 function speakReply(data) {
-  if (!data.speak || !state.voiceEnabled || !data.reply || data.wakeOnly || (liveWs&&!data.localReply) || !window.speechSynthesis) return;
+  if (!data.speak || !state.voiceEnabled || !data.reply || (liveWs&&!data.localReply) || !window.speechSynthesis) return;
   const speech=window.speechSynthesis;
   speech.cancel();
   const u=new SpeechSynthesisUtterance(data.reply);
@@ -1677,7 +1678,7 @@ async function applySurface(data) {
   if (data.surface==='settings') await invoke('open_settings');
   if (data.overlay) await invoke('set_overlay',data.overlay);
   if (data.microphoneOff) {state.listenEnabled=false;listener.stop();stopLive();paintLive();}
-  if (data.live === true){state.alwaysLive=true;localOnly=false;retryAt=0;void startLive();}
+  if (data.live === true){state.listenEnabled=state.voiceEnabled=state.alwaysLive=true;void listener.start();localOnly=false;retryAt=0;void startLive();}
   if (data.live === false || data.stopped) stopLive();
   if(data.interrupted)silenceLive();
   if (data.stopped || data.interrupted) {window.speechSynthesis?.cancel();localSpeech=null; state.followUpUntil=0;}
@@ -1687,14 +1688,14 @@ async function emergencyStop() {
   clearMotions();
   const busy=Boolean(state.busySpeaking || liveWs || performance.now()<state.followUpUntil);
   window.speechSynthesis?.cancel();localSpeech=null;stopLive();state.followUpUntil=0;
-  if(state.alwaysLive){state.alwaysLive=false;await post('/api/companion/state',{alwaysLive:false});}
+  if(state.alwaysLive){state.listenEnabled=state.alwaysLive=false;listener.stop();paintLive();await post('/api/companion/state',{voiceMode:false,screenSharing:false,computerControl:false});}
   const r=await post('/api/workspace/desktop/emergency-stop',{onlyIfActive:!busy,reason:'Global Escape'}).then(r=>r.json()).catch(()=>null);
-  if (r?.emergencyStopped) showBubble('Stopped. Say “Chibi, resume control”.','neutral','',4000);
+  if (r?.emergencyStopped) showBubble('Stopped. Turn Voice back on from my menu.','neutral','',4000);
 }
-function setVoice(enabled) {
-  state.voiceEnabled=enabled;
-  if(!enabled) {window.speechSynthesis?.cancel();localSpeech=null;silenceLive();}
-  void post('/api/companion/state',{voiceEnabled:enabled});
+async function stopSharing(){
+  state.screenSharing=false;state.shareStatus=null;stopLive();paintLive();
+  await post('/api/companion/state',{screenSharing:false});
+  await syncSettings();void pollVoice();
 }
 let liveReady=false,retryAt=0,localOnly=false,localSpeech=null,workSeq=0,workSession='',workPolling=false;
 const liveBadge=document.getElementById('kc-live');
@@ -1765,7 +1766,10 @@ function paintLive(){
   if(!liveBadge)return;
   liveBadge.hidden=!state.listenEnabled||state.paused||(!state.alwaysLive&&!state.workActive);
   liveBadge.dataset.ready=String(liveReady);
-  liveBadge.textContent=[state.alwaysLive?(!state.micReady?'Waiting for microphone':localOnly?'Local confirmation':liveReady?'Gemini Live':liveWs?'Connecting':'Local listening'):'',state.workActive?'Working':''].filter(Boolean).join(' · ');
+  const screen=state.shareStatus;
+  const label=!state.micReady?'Waiting for microphone':localOnly?'Local confirmation':liveReady?'Voice':liveWs?'Connecting':'Local voice';
+  const sharing=liveReady&&screen?.enabled?(screen.reason==='ready'&&screen.lastFrameAt?'Screen':'Screen paused'):'';
+  liveBadge.textContent=[label,sharing,state.workActive?'Working':''].filter(Boolean).join(' · ');
 }
 async function pollVoice(){
   if(workPolling || state.paused)return;
@@ -1773,7 +1777,9 @@ async function pollVoice(){
   try{
     const info=await fetch('/api/companion/live?after='+workSeq,{signal:AbortSignal.timeout(4500)}).then(r=>r.json());
     if(!info.ok||state.paused)return;
-    state.alwaysLive=Boolean(info.alwaysLive);
+    state.shareStatus=info.screen;
+    state.alwaysLive=Boolean(info.voiceMode??info.alwaysLive);
+    if(!state.alwaysLive&&state.listenEnabled){state.listenEnabled=false;listener.stop();}
     localOnly=Boolean(info.localOnly);
     state.workActive=Boolean(info.work?.active?.length);
     if(localOnly||!state.alwaysLive)stopLive();
@@ -1794,8 +1800,8 @@ async function pollVoice(){
   }catch{}finally{paintLive();workPolling=false;}
 }
 async function setLiveMode(enabled){
-  if(enabled&&!state.listenEnabled)return invoke('open_settings');
-  const r=await post('/api/companion/state',{alwaysLive:enabled,...(enabled?{voiceEnabled:true}:{})}).then(r=>r.json());
+  if(!enabled){state.listenEnabled=state.alwaysLive=false;listener.stop();stopLive();paintLive();}
+  const r=await post('/api/companion/state',{voiceMode:enabled}).then(r=>r.json());
   if(!r?.ok)return;
   retryAt=0;state.alwaysLive=enabled;if(!enabled)stopLive();
   await syncSettings();void pollVoice();
@@ -1851,8 +1857,9 @@ function openMenu(clientX, clientY) {
   for (const item of [
     ['💬 Chat', () => openChat()],
     'size',
-    [state.voiceEnabled ? '🤫 Voice: ON' : '🎤 Voice: OFF', () => setVoice(!state.voiceEnabled)],
-    [state.alwaysLive?'Wake word mode':'Hands-free Gemini Live',()=>setLiveMode(!state.alwaysLive)],
+    [state.listenEnabled?'Turn Voice off':'Turn Voice on',()=>setLiveMode(!state.listenEnabled)],
+    ...(state.screenSharing?[['Stop screen sharing',stopSharing]]:[]),
+
     'hr',
     ['⚙️ Settings', () => invoke('open_settings')],
     ['❌ Quit', () => invoke('quit_app')]
@@ -3894,7 +3901,7 @@ async function restoreIconsNow() {
 
 // --- Toy Control & Verification API ---
 window.__kira = {
-  emergencyStop, setLiveMode,
+  emergencyStop, setLiveMode, stopSharing,
   bones: () => Object.keys(bonesByName),
   setJoint: (name, rx = 0, ry = 0, rz = 0) => { toyOverrides[name] = [rx, ry, rz]; },
   pose: (map) => { Object.assign(toyOverrides, map); },

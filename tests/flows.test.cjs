@@ -9,18 +9,18 @@ const {createWorkspaceDb}=require('../dist/workspace/db.cjs');
 const {createStudioService,meshObj}=require('../dist/workspace/studios.cjs');
 const {createDesktopService}=require('../dist/workspace/desktop.cjs');
 
-test('wake and confirmation are bounded, single-use and cannot cross input channels',async()=>{
+test('direct commands need no prefix, confirmations are single-use and cannot cross input channels',async()=>{
   const calls=[];
   let phrase='Chibi', settings={listenEnabled:true};
   const recognizer={recognize:async()=>({mode:'command',confidence:.95,first:.9,text:phrase}),dispose(){}};
   const desktop={getStatus:()=>({}),runAction:async a=>{calls.push(a);return {ok:true};},interrupt:()=>{}};
   const voice=createVoiceController({readState:()=>settings,recognizer,workspace:()=>({desktop}),speakerActive:()=>false,
-    log:()=>{},wakeLine:()=>'Listening',getGeminiApiKey:()=>assert.fail(),native:async n=>{calls.push(n);return {ok:true};}});
-  assert.equal((await voice.hear({})).wakeOnly,true);
+    log:()=>{},getGeminiApiKey:()=>assert.fail(),native:async n=>{calls.push(n);return {ok:true};}});
+  assert.equal((await voice.hear({})).empty,true);
   phrase='open calculator';
-  await voice.hear({followUpActive:true});
+  await voice.hear({});
   assert.equal(calls[0].action,'app.launch');
-  await voice.hear({followUpActive:true});
+  await voice.hear({speakerEcho:true});
   assert.equal(calls.length,1);
   phrase='Chibi press enter';
   assert.ok((await voice.hear({})).awaitingConfirmation);

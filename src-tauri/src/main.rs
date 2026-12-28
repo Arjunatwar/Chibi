@@ -710,7 +710,7 @@ fn open_settings_window(app: &tauri::AppHandle) {
             "settings",
             WebviewUrl::External("http://127.0.0.1:47230/settings.html".parse().unwrap()),
         )
-        .title("Chibi — Settings")
+        .title("Chibi Settings")
         .inner_size(820.0, 640.0)
         .min_inner_size(680.0, 500.0)
         .resizable(true)
@@ -1047,7 +1047,8 @@ fn complete_setup(
     if let Some(obj) = val.as_object_mut() {
         obj.insert("setupComplete".to_string(), serde_json::json!(true));
         obj.insert("autoStart".to_string(), serde_json::json!(auto_start));
-        obj.insert("voiceEnabled".to_string(), serde_json::json!(false));
+        let voice = obj.get("voiceMode").and_then(|v| v.as_bool()).unwrap_or(false);
+        obj.insert("voiceEnabled".to_string(), serde_json::json!(voice));
     }
     if let Some(parent) = state_file.parent() {
         let _ = fs::create_dir_all(parent);
@@ -1300,11 +1301,12 @@ fn main() {
             }
 
             let chat_item = MenuItem::with_id(app, "chat", "Chat with Chibi", true, None::<&str>)?;
-            let live_item = MenuItem::with_id(app, "live", "Start hands-free Gemini Live", true, None::<&str>)?;
-            let wake_item = MenuItem::with_id(app, "wake", "Switch to wake word mode", true, None::<&str>)?;
+            let voice_on = MenuItem::with_id(app, "voice_on", "Turn voice on", true, None::<&str>)?;
+            let voice_off = MenuItem::with_id(app, "voice_off", "Turn voice off", true, None::<&str>)?;
+            let screen_off = MenuItem::with_id(app, "screen_off", "Stop screen sharing", true, None::<&str>)?;
             let settings_item = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "Quit Chibi", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&chat_item, &live_item, &wake_item, &settings_item, &quit_item])?;
+            let menu = Menu::with_items(app, &[&chat_item, &voice_on, &voice_off, &screen_off, &settings_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -1317,12 +1319,12 @@ fn main() {
                                 let _ = w.eval("window.__kira?.openChat?.()");
                             }
                         }
-                        "live" | "wake" => {
+                        "voice_on" | "voice_off" | "screen_off" => {
                             if let Some(w) = app_handle.get_webview_window("companion") {
-                                let command = if event.id().as_ref() == "live" {
-                                    "window.__kira?.setLiveMode?.(true)"
-                                } else {
-                                    "window.__kira?.setLiveMode?.(false)"
+                                let command = match event.id().as_ref() {
+                                    "voice_on" => "window.__kira?.setLiveMode?.(true)",
+                                    "voice_off" => "window.__kira?.setLiveMode?.(false)",
+                                    _ => "window.__kira?.stopSharing?.()",
                                 };
                                 let _ = w.eval(command);
                             }

@@ -36,14 +36,6 @@ function pickFresh(key, arr) {
   return chosen;
 }
 
-const WAKE_ONLY_LINES = [
-  'Hm? Yeah, listening~',
-  'Yep, right here!',
-  'Ooh, you called?',
-  'Go ahead, I’m all ears~',
-  'What’s up?',
-  'I hear you! What do you need?'
-];
 const NOT_DESKTOP_LINES = [
   'Minimize your apps or hit Win+D first so I can reach your icons~',
   'I can’t see your icons behind these windows — press Win+D and ask again!',
@@ -726,6 +718,9 @@ function registerCompanionRoutes(app, deps) {
 
   const defaultState = {
     voiceEnabled: false,
+    voiceMode: false,
+    screenSharing: false,
+    computerControl: false,
     alwaysLive: false,
     listenEnabled: false,
     chairX: 0.86,
@@ -869,14 +864,33 @@ function registerCompanionRoutes(app, deps) {
 
   function readState() {
     try {
-      if (fs.existsSync(stateFile)) return { ...defaultState, ...JSON.parse(fs.readFileSync(stateFile, 'utf8')) };
+      if (fs.existsSync(stateFile)) {
+        const raw=JSON.parse(fs.readFileSync(stateFile,'utf8'));
+        const on=raw.voiceMode===undefined?!!(raw.listenEnabled&&raw.alwaysLive):raw.voiceMode===true;
+        return {...defaultState,...raw,voiceMode:on,listenEnabled:on,alwaysLive:on,voiceEnabled:on};
+      }
     } catch {}
     return { ...defaultState };
   }
 
   function writeState(patch) {
     if (typeof patch.locationEnabled === 'boolean') locationRevision++;
-    const next = { ...readState(), ...(patch || {}) };
+    const previous=readState(),next={...previous,...patch};
+    const mode=patch.voiceMode??patch.alwaysLive??patch.listenEnabled;
+    if(typeof mode==='boolean')Object.assign(next,{voiceMode:mode,listenEnabled:mode,alwaysLive:mode,voiceEnabled:mode});
+    if(patch.voiceMode===true&&workspace?.desktop.getStatus().emergencyStopped){
+      workspace.desktop.resume();next.screenSharing=false;next.computerControl=false;
+    }
+    if(next.screenSharing!==previous.screenSharing||next.computerControl!==previous.computerControl||
+      !next.voiceMode&&previous.voiceMode||!next.setupComplete&&previous.setupComplete){
+      vision?.stop();
+      // Drop cached images from the remote session as well as stopping the worker.
+      setImmediate(()=>live?.stop());
+    }
+    if(patch.screenSharing===false&&workspace?.desktop.getStatus().screenPermissionGranted)
+      workspace.desktop.setPermissions({screen:false});
+    if(patch.screenSharing===true&&workspace?.desktop.getStatus().sharingPaused)
+      workspace.desktop.setPermissions({sharingPaused:false});
     try {
       fs.mkdirSync(companionDir, { recursive: true });
       fs.writeFileSync(stateFile, JSON.stringify(next, null, 2), 'utf8');
@@ -886,7 +900,7 @@ function registerCompanionRoutes(app, deps) {
 
   let lastDebug = null;
   let micDiag = null;
-  let workspace = null;
+  let workspace = null,vision=null,live=null;
   async function executeDesktopTool(name, args, signal) {
     signal?.throwIfAborted();
     const status = workspace?.desktop.getStatus();
@@ -1006,19 +1020,15 @@ function registerCompanionRoutes(app, deps) {
   app.post('/api/companion/state', (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = {};
-    for (const k of ['voiceEnabled', 'alwaysLive', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'locationEnabled', 'setupComplete', 'autoStart']) {
+    for (const k of ['voiceMode','screenSharing','computerControl','voiceEnabled', 'alwaysLive', 'listenEnabled', 'roamEnabled', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'autoClimb', 'pauseInFullscreen', 'alwaysOnTop', 'cursorReact', 'iconPlay', 'locationEnabled', 'setupComplete', 'autoStart']) {
       if (typeof body[k] === 'boolean') patch[k] = body[k];
     }
     if (Number.isFinite(Number(body.chairX))) patch.chairX = Math.max(0.08, Math.min(0.92, Number(body.chairX)));
     if (Number.isFinite(Number(body.scale))) patch.scale = Math.max(0.48, Math.min(1.00, Number(body.scale)));
     if (['cutegirl_chibi','mochi'].includes(body.characterId)) patch.characterId = body.characterId;
     if (patch.locationEnabled === false) patch.savedLocation=null;
-    if(patch.listenEnabled===false)patch.alwaysLive=false;
-    if(patch.alwaysLive===true && !(patch.listenEnabled??readState().listenEnabled))
-      return res.json({ok:false,error:'Enable microphone listening first.'});
-    const updated = writeState(patch);
-    if(patch.alwaysLive===false || patch.setupComplete===false)live.stop();
-    if (patch.listenEnabled === false) voice.disable();
+    const updated=writeState(patch);
+    if(!updated.voiceMode||!updated.setupComplete){live.stop();voice.disable();}
     res.json({ ok: true, state: updated });
   });
 
@@ -1529,8 +1539,8 @@ function registerCompanionRoutes(app, deps) {
 
     const moodHint = detectUserMood(text);
     let voiceToggle = moodHint?.voiceToggle || null;
-    if (voiceToggle === 'on') writeState({ voiceEnabled: true });
-    if (voiceToggle === 'off') writeState({ voiceEnabled: false });
+    if(voiceToggle==='off')writeState({voiceMode:false});
+    if(voiceToggle==='on'&&!readState().voiceMode)voiceToggle=null;
 
     const mathAns = answerMathOrFactorial ? answerMathOrFactorial(text) : null;
     if (mathAns && !moodHint) {
@@ -1720,8 +1730,8 @@ function registerCompanionRoutes(app, deps) {
           else if (args.side === 'right') targetX = 0.88;
         } else if (name === 'companionAction') {
           const act = String(args.action || '');
-          if (act === 'voice_on') { voiceToggle = 'on'; writeState({ voiceEnabled: true }); emotion = 'happy'; bubbleEmoji = '🎤'; }
-          else if (act === 'voice_off') { voiceToggle = 'off'; writeState({ voiceEnabled: false }); emotion = 'shy'; bubbleEmoji = '🤫'; }
+          if (act === 'voice_on' && readState().voiceMode) { voiceToggle = 'on'; emotion = 'happy'; bubbleEmoji = '🎤'; }
+          else if (act === 'voice_off') { voiceToggle = 'off'; writeState({ voiceMode: false }); emotion = 'shy'; bubbleEmoji = '🤫'; }
           else { animation = act; if (act === 'sit_chair') { emotion = 'cozy'; bubbleEmoji = '🍿'; } else if (act === 'sit_taskbar') { emotion = 'cozy'; bubbleEmoji = '🪑'; } else if (act === 'sad_pout') { emotion = 'sad'; bubbleEmoji = '💧'; } else { emotion = 'happy'; bubbleEmoji = '✨'; } }
           out = { ok: true, action: act };
         } else if (name === 'calculateMath') {
@@ -2544,7 +2554,8 @@ try {
     }
   });
 
-  const voice = require('./voice/controller.cjs').createVoiceController({
+  vision=require('./voice/vision.cjs').createVision({readState,workspace:()=>workspace});
+  const voice = require('./voice/controller.cjs').createVoiceController({vision,
     allowLocation,onReset:()=>{pendingMediaAsk=null;},
     readState, writeState, workspace:()=>workspace, native:executeDesktopTool, setMusic,
     checkout:require('./voice/checkout.cjs').createCheckout({dataDir,
@@ -2553,14 +2564,14 @@ try {
         return readState().locationEnabled && loc?.city || '';
       }}),
     turn:handleCompanionTurn, sendMessage:performTextSend, getGeminiApiKey, GoogleGenAI,
-    log:pushHearLog, wakeLine:()=>pickFresh('wake', WAKE_ONLY_LINES),
+    log:pushHearLog,
     speakerActive:()=>liveAudio.active && Date.now()-liveAudio.updatedAt < 2000
   });
-  const live=require('./voice/live.cjs').createLiveBridge({readState,getGeminiApiKey,GoogleGenAI,voice,
+  live=require('./voice/live.cjs').createLiveBridge({vision,readState,getGeminiApiKey,GoogleGenAI,voice,
     enabled:()=>Boolean(workspace),desktop:()=>workspace?.desktop});
   app.get('/api/companion/live', (req,res)=>{
     const s=readState();
-    res.set('Cache-Control','no-store').json({ok:true,...live.status(),alwaysLive:s.alwaysLive,localOnly:voice.offlineOnly(),
+    res.set('Cache-Control','no-store').json({ok:true,...live.status(),voiceMode:s.voiceMode,alwaysLive:s.alwaysLive,localOnly:voice.offlineOnly(),
       work:voice.work.poll(Number(req.query.after)||0)});
   });
   app.post('/api/companion/dictate', async(req,res)=>{
@@ -2585,7 +2596,11 @@ try {
   // Mount Chibi AI Workspace backend (Phases 1-8) non-destructively
   try {
     const { registerWorkspaceRoutes } = require('./workspace/index.cjs');
-    workspace = registerWorkspaceRoutes(app, { ...deps, voice, getWindowsState: (force = false) => getWindowsAndMovieState(force) });
+    workspace = registerWorkspaceRoutes(app, { ...deps, voice,
+      onScreenChange:p=>{
+        if(p.screen===false||p.sharingPaused)writeState({screenSharing:false});
+        if(p.screen===false||p.sharingPaused||p.targetMonitor!==undefined||p.targetWindow!==undefined){vision.stop();live.stop();}
+      }, getWindowsState: (force = false) => getWindowsAndMovieState(force) });
     console.log('[Workspace] Mounted /api/workspace/* routes');
   } catch (err) {
     console.error('[Workspace] Failed to mount workspace routes:', err?.message || err);

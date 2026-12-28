@@ -1,583 +1,126 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Chibi Settings</title>
-    <link rel="icon" type="image/png" href="/assets/chibi/icon.png" />
-    <style>
-      :root {
-        --bg: #f7f4ef;
-        --surface: #ffffff;
-        --linen: #efebe4;
-        --border: #e1d9ce;
-        --border-strong: #cfc4b5;
-        --ink: #1a1715;
-        --muted: #5b524c;
-        --soft: #7f746d;
-        --accent: #d95338;
-        --accent-hover: #be432b;
-        --accent-tint: #fcece8;
-        --teal: #244f5e;
-        --teal-tint: #e6f0f3;
-        --sage: #2f6b4f;
-        --sage-tint: #e5f2eb;
-        --err: #a42c1a;
-        --err-tint: #fdf1ee;
-        color-scheme: light;
-      }
-      [data-theme="dark"] {
-        --bg: #141210;
-        --surface: #1d1a17;
-        --linen: #26221e;
-        --border: #332d27;
-        --border-strong: #494037;
-        --ink: #f3efe9;
-        --muted: #c2b8ad;
-        --soft: #968b80;
-        --accent: #e0654a;
-        --accent-hover: #ea785e;
-        --accent-tint: #33201b;
-        --teal: #62a2b6;
-        --teal-tint: #1b2b31;
-        --sage: #67ad89;
-        --sage-tint: #1b2c23;
-        --err: #ef8a77;
-        --err-tint: #381e1a;
-        color-scheme: dark;
-      }
-      .theme-btn {
-        padding: 6px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
-        background: var(--linen); color: var(--ink); border: 1px solid var(--border-strong);
-        cursor: pointer; transition: border-color 0.16s ease;
-      }
-      .theme-btn:hover { border-color: var(--ink); }
-      * { box-sizing: border-box; }
-      html, body {
-        margin: 0;
-        padding: 0;
-        background: var(--bg);
-        color: var(--ink);
-        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-        min-height: 100vh;
-        -webkit-font-smoothing: antialiased;
-      }
-      .wrap { max-width: 840px; margin: 0 auto; padding: 22px 24px 40px; }
-      header {
-        display: flex; align-items: center; justify-content: space-between; gap: 16px;
-        padding: 14px 18px; border-radius: 12px;
-        background: var(--surface); border: 1px solid var(--border);
-        box-shadow: 0 2px 10px rgba(26, 23, 21, 0.04);
-        margin-bottom: 16px;
-      }
-      .brand { display: flex; align-items: center; gap: 12px; }
-      h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink); }
-      .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-      .status-badge {
-        padding: 5px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
-        letter-spacing: 0.02em;
-        background: var(--sage-tint); color: var(--sage);
-        border: 1px solid rgba(47, 107, 79, 0.30);
-      }
-      .status-badge.warn {
-        background: var(--accent-tint); color: var(--accent-hover);
-        border-color: rgba(217, 83, 56, 0.32);
-      }
-      .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-      @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
-      section {
-        background: var(--surface); border: 1px solid var(--border);
-        border-radius: 12px; padding: 16px 18px;
-        transition: border-color 0.16s ease;
-      }
-      section:hover { border-color: var(--border-strong); }
-      section.full { grid-column: 1 / -1; }
-      h2 {
-        margin: 0 0 12px; font-size: 11.5px; font-weight: 700; text-transform: uppercase;
-        letter-spacing: 0.07em; color: var(--teal);
-      }
-      .row {
-        display: flex; align-items: center; justify-content: space-between; gap: 14px;
-        padding: 9px 0; border-bottom: 1px solid var(--linen);
-      }
-      .row:last-child { border-bottom: none; padding-bottom: 0; }
-      .row-label { font-size: 13.5px; font-weight: 600; color: var(--ink); }
-      .row-desc { font-size: 11.5px; color: var(--muted); margin-top: 2px; line-height: 1.4; }
-      /* Architectural rounded-rect switches (no 999px pill UI!) */
-      .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
-      .switch input { opacity: 0; width: 0; height: 0; }
-      .slider {
-        position: absolute; inset: 0; background: #ded6ca; border-radius: 6px;
-        border: 1px solid var(--border-strong);
-        cursor: pointer; transition: background 0.16s ease, border-color 0.16s ease;
-      }
-      .slider::before {
-        content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px;
-        border-radius: 4px; background: #ffffff;
-        box-shadow: 0 1px 2px rgba(26, 23, 21, 0.22);
-        transition: transform 0.16s ease;
-      }
-      .switch input:checked + .slider { background: var(--accent); border-color: var(--accent-hover); }
-      .switch input:checked + .slider::before { transform: translateX(18px); }
-      .switch input:focus-visible + .slider { outline: 2px solid var(--teal); outline-offset: 2px; }
-      .input-row { display: flex; gap: 8px; margin-top: 10px; }
-      input[type="password"], input[type="text"] {
-        flex: 1; min-width: 0; padding: 8px 11px; border-radius: 8px;
-        border: 1px solid var(--border-strong); background: var(--bg);
-        color: var(--ink); font-size: 13px; outline: none;
-      }
-      input[type="password"]:focus, input[type="text"]:focus {
-        border-color: var(--accent);
-        box-shadow: 0 0 0 2px rgba(217, 83, 56, 0.16);
-      }
-      input[type="range"] { width: 136px; accent-color: var(--accent); cursor: pointer; }
-      button {
-        padding: 8px 14px; border: 1px solid var(--accent-hover); border-radius: 8px;
-        background: var(--accent); color: #ffffff;
-        font-weight: 700; font-size: 12.5px; cursor: pointer; white-space: nowrap;
-        transition: background 0.14s ease, border-color 0.14s ease;
-      }
-      button:hover { background: var(--accent-hover); }
-      button.ghost {
-        background: var(--bg); color: var(--ink);
-        border: 1px solid var(--border-strong);
-      }
-      button.ghost:hover { background: var(--linen); border-color: var(--ink); }
-      a.link { color: var(--teal); font-size: 12px; font-weight: 600; text-decoration: none; cursor: pointer; }
-      a.link:hover { text-decoration: underline; }
-      .msg { margin-top: 8px; font-size: 12px; color: var(--muted); min-height: 16px; }
-      .msg.ok { color: var(--sage); font-weight: 600; }
-      .msg.err { color: var(--err); font-weight: 600; }
-      .mem-list { max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
-      .mem-item {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        padding: 8px 11px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); font-size: 12.5px;
-      }
-      .mem-item span { color: var(--ink); }
-      .empty-state {
-        padding: 12px 14px; border-radius: 8px; border: 1px dashed var(--border-strong);
-        background: var(--bg); font-size: 12px; color: var(--muted);
-      }
-      .skeleton {
-        height: 36px; border-radius: 8px;
-        background: linear-gradient(90deg, #eae4da 25%, #f5f1ea 50%, #eae4da 75%);
-        background-size: 200% 100%;
-        animation: shimmer 1.3s ease-in-out infinite;
-      }
-      @keyframes shimmer {
-        0% { background-position: 200% 0; }
-        100% { background-position: -200% 0; }
-      }
-      .toast {
-        position: fixed; right: 20px; bottom: 20px; padding: 9px 14px; border-radius: 8px;
-        background: var(--ink); color: #ffffff; font-size: 12.5px; font-weight: 600;
-        box-shadow: 0 12px 28px rgba(26, 23, 21, 0.24); opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
-      }
-      .toast.show { opacity: 1; }
-      @media (prefers-reduced-motion: reduce) {
-        .skeleton { animation: none; }
-        * { transition: none !important; }
-      }
-      select {max-width:58%;padding:6px 10px;background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:5px}
-  </style>
-  </head>
-  <body>
-    <div class="wrap">
-      <header>
-        <div class="brand">
-          <img src="/assets/chibi/icon.png" alt="Chibi" width="42" height="42" style="width:42px;height:42px;border-radius:8px;border:1px solid var(--border);display:block;" />
-          <div>
-            <h1>Chibi Settings</h1>
-            <div class="sub">Local desktop companion for Windows 10 &amp; 11</div>
-          </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;">
-          <a id="workspace-link" href="/workspace.html" target="_blank" rel="noopener" style="text-decoration:none;font-size:12px;font-weight:600;padding:6px 10px;border:1px solid var(--border);border-radius:6px;color:var(--ink);background:var(--surface);">Saved work</a>
-          <button id="theme-toggle" class="theme-btn" type="button" title="Toggle light or dark mode">Dark</button>
-          <div id="api-pill" class="status-badge warn">Checking...</div>
-        </div>
-      </header>
-      <script>
-        (function(){
-          try {
-            var t = localStorage.getItem('chibi_theme');
-            if (t === 'dark') document.documentElement.setAttribute('data-theme','dark');
-          } catch (e) {}
-          var btn = document.getElementById('theme-toggle');
-          function sync(){ if (btn) btn.textContent = document.documentElement.getAttribute('data-theme') === 'dark' ? 'Light' : 'Dark'; }
-          sync();
-          btn && btn.addEventListener('click', function(){
-            var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-            if (next === 'dark') document.documentElement.setAttribute('data-theme','dark');
-            else document.documentElement.removeAttribute('data-theme');
-            try { localStorage.setItem('chibi_theme', next); } catch (e) {}
-            sync();
-          });
-        })();
-      </script>
-
-      <div class="grid">
-        <section>
-          <h2>Gemini API Key</h2>
-          <div class="row-desc">Stored locally on your PC. Powers replies, screen vision, and search tips. <a id="get-key" class="link" href="#">Get a free key &rarr;</a></div>
-          <div class="input-row">
-            <input id="api-key-input" type="password" placeholder="Paste Gemini API key" autocomplete="off" />
-            <button id="save-key-btn">Save</button>
-          </div>
-          <div id="api-msg" class="msg"></div>
-        </section>
-
-        <section>
-          <h2>Startup &amp; Voice</h2>
-          <div class="row">
-            <div>
-              <div class="row-label">Start Chibi with Windows</div>
-              <div class="row-desc">Launch automatically when your PC starts.</div>
-            </div>
-            <label class="switch"><input id="autoStart" type="checkbox" /><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div>
-              <div class="row-label">Microphone listening</div>
-              <div class="row-desc" id="wake-status">Wake detection runs on this PC. Longer questions can use Gemini after wake-up.</div>
-            </div>
-            <label class="switch"><input id="listenEnabled" type="checkbox" /><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div>
-              <div class="row-label">Hands-free Gemini Live</div>
-              <div class="row-desc">Start automatically with Chibi and reconnect after interruptions. Detected speech, including nearby voices, goes to Google without a wake word. Usage limits and charges can apply. Say “wake word mode” or press Esc to leave Live.</div>
-            </div>
-            <label class="switch"><input id="alwaysLive" type="checkbox" /><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div>
-              <div class="row-label">Spoken replies</div>
-              <div class="row-desc">Off keeps quiet speech bubbles until you ask her to speak.</div>
-            </div>
-            <label class="switch"><input id="voiceEnabled" type="checkbox" /><span class="slider"></span></label>
-          </div>
-        </section>
-
-        <section class="full">
-          <h2>Character and speech</h2>
-          <div class="row"><label for="characterId">Companion</label><select id="characterId"><option value="mochi">Mochi · strawberry bunny</option><option value="cutegirl_chibi">Classic · original Chibi</option></select></div>
-          <div class="row"><label for="microphone">Microphone</label><select id="microphone"><option value="">Windows default</option></select></div>
-          <div class="row"><label for="output">Gemini Live output</label><select id="output"><option value="">Windows default</option></select></div>
-          <div class="row"><label for="voice">Spoken reply voice</label><select id="voice"><option value="">Windows default</option></select></div>
-          <div class="row"><label for="speed">Speech speed</label><input id="speed" type="range" min="0.7" max="1.6" step="0.1" value="1"></div>
-          <div class="row-desc">Say “Chibi, open Notepad” or “Chibi, open canvas”. Say “start conversation” for 30-second follow-ups. “Start Gemini Live” switches on hands-free mode. Say “add a note”, “research a topic” or “task status” directly. “Voice on” enables spoken replies. “Emergency stop” interrupts active work.</div>
-        </section>
-        <section class="full">
-          <h2>Behavior</h2>
-          <div class="grid">
-            <div class="row">
-              <div>
-                <div class="row-label">Keep Always On Top</div>
-                <div class="row-desc">Stays above open apps and browsers.</div>
-              </div>
-              <label class="switch"><input id="alwaysOnTop" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Pause in Games &amp; Fullscreen</div>
-                <div class="row-desc">Hides Chibi automatically during games or fullscreen video.</div>
-              </div>
-              <label class="switch"><input id="pauseInFullscreen" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">React to Mouse</div>
-                <div class="row-desc">Notices clicks, drags, swooshes, idle return, and head rubs.</div>
-              </div>
-              <label class="switch"><input id="cursorReact" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Climb Windowed Tabs</div>
-                <div class="row-desc">Climbs onto open windowed apps and hops down smoothly.</div>
-              </div>
-              <label class="switch"><input id="autoClimb" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">React to Music &amp; Videos</div>
-                <div class="row-desc">Dances to music beats, watches videos, and offers live reviews.</div>
-              </div>
-              <label class="switch"><input id="autoMediaReact" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Browser Curiosity &amp; Tips</div>
-                <div class="row-desc">Asks what's on your mind on new sites. Only gives tips when you ask.</div>
-              </div>
-              <label class="switch"><input id="webSearchSuggest" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Auto Movie Chair</div>
-                <div class="row-desc">Pulls out her chair when a windowed video player is active.</div>
-              </div>
-              <label class="switch"><input id="autoMovieChair" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Play With Desktop Icons</div>
-                <div class="row-desc">Carries icons only on the desktop and remembers original spots.</div>
-              </div>
-              <label class="switch"><input id="iconPlay" type="checkbox" /><span class="slider"></span></label>
-            </div>
-            <div class="row">
-              <div>
-                <div class="row-label">Size (<span id="scale-val">72%</span>)</div>
-                <div class="row-desc">Capped at 100% to keep textures crisp. Scroll on Chibi to resize.</div>
-              </div>
-              <input id="scale" type="range" min="0.48" max="1.00" step="0.02" value="0.72" />
-            </div>
-          </div>
-        </section>
-
-        <section>
-          <h2>Privacy &amp; Connections</h2>
-          <div class="row">
-            <div>
-              <div class="row-label">Location Access</div>
-              <div class="row-desc" id="loc-desc">Off. Chibi asks before checking weather or local info.</div>
-            </div>
-            <label class="switch"><input id="locationEnabled" type="checkbox" /><span class="slider"></span></label>
-          </div>
-          <div class="row">
-            <div>
-              <div class="row-label">Message confirmation</div>
-              <div class="row-desc">Chibi always asks before sending. Say “confirm send” or “cancel”.</div>
-            </div>
-          </div>
-          <div class="row">
-            <div>
-              <div class="row-label">Spotify</div>
-              <div class="row-desc" id="spotify-status">Ready when Spotify is installed.</div>
-            </div>
-            <button id="spotify-test-btn" class="ghost">Check</button>
-          </div>
-        </section>
-
-        <section>
-          <h2>Desktop Icons</h2>
-          <div class="row-desc" id="icons-status">Checking your saved layout...</div>
-          <div class="input-row">
-            <button id="icons-save-btn" class="ghost">Save Layout</button>
-            <button id="icons-restore-btn">Arrange Back</button>
-          </div>
-          <div class="row" style="margin-top:10px;border-top:1px solid var(--linen);padding-top:12px;">
-            <div>
-              <div class="row-label">Welcome Setup</div>
-              <div class="row-desc">Replay Chibi's first-run setup screen.</div>
-            </div>
-            <button id="replay-setup-btn" class="ghost">Open</button>
-          </div>
-        </section>
-
-        <section class="full">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-            <h2 style="margin:0;">Memories</h2>
-            <button id="reset-chat-btn" class="ghost">Reset Chat History</button>
-          </div>
-          <div class="row-desc" style="margin-top:4px;">Facts you have explicitly asked Chibi to remember.</div>
-          <div id="mem-list" class="mem-list"><div class="skeleton"></div></div>
-        </section>
-      </div>
-    </div>
-    <div id="toast" class="toast"></div>
-
-    <script>
-      const $ = (id) => document.getElementById(id);
-      const invoke = window.__TAURI__?.core?.invoke
-        ? (cmd, args) => window.__TAURI__.core.invoke(cmd, args)
-        : null;
-
-      let toastTimer = null;
-      function toast(text) {
-        const el = $('toast'); el.textContent = text; el.classList.add('show');
-        clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
-      }
-
-      async function api(url, opts = {}) {
-        const res = await fetch(url, {
-          headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) },
-          signal: AbortSignal.timeout(8000),
-          ...opts
-        });
-        return res.json();
-      }
-
-      const TOGGLE_IDS = ['voiceEnabled', 'alwaysLive', 'alwaysOnTop', 'pauseInFullscreen', 'cursorReact', 'iconPlay', 'autoClimb', 'autoMovieChair', 'autoMediaReact', 'webSearchSuggest', 'listenEnabled', 'locationEnabled'];
-
-      async function loadConfig() {
-        try {
-          const cfg = await api('/api/config');
-          const pill = $('api-pill');
-          if (cfg.hasApiKey) { pill.textContent = 'Ready'; pill.classList.remove('warn'); }
-          else { pill.textContent = 'API Key Needed'; pill.classList.add('warn'); }
-        } catch {
-          $('api-pill').textContent = 'Offline'; $('api-pill').classList.add('warn');
-        }
-      }
-
-      async function loadState() {
-        try {
-          const data = await api('/api/companion/state');
-          const st = data.state || {};
-          $('characterId').value=st.characterId;
-          for (const id of TOGGLE_IDS) { const el = $(id); if (el) el.checked = Boolean(st[id]); }
-          if (Number.isFinite(Number(st.scale))) {
-            $('scale').value = String(st.scale);
-            $('scale-val').textContent = Math.round(st.scale * 100) + '%';
-          }
-          $('loc-desc').textContent = st.locationEnabled
-            ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed. Chibi can check weather and local info.')
-            : 'Off. Chibi asks before checking weather or local info.';
-        } catch {}
-        if (invoke) {
-          try { $('autoStart').checked = Boolean(await invoke('get_auto_start')); } catch {}
-        }
-      }
-
-      async function savePatch(patch) {
-        try {
-          const res = await api('/api/companion/state', { method: 'POST', body: JSON.stringify(patch) });
-          if ('locationEnabled' in patch && res?.state) {
-            const st = res.state;
-            $('loc-desc').textContent = st.locationEnabled
-              ? (st.savedLocation?.city ? `Allowed (${st.savedLocation.city}, ${st.savedLocation.country || ''})` : 'Allowed. Chibi can check weather and local info.')
-              : 'Off. Chibi asks before checking weather or local info.';
-          }
-          toast('Saved');
-        } catch { toast('Could not save setting'); }
-      }
-
-      async function loadIconsStatus() {
-        try {
-          const st = await api('/api/companion/icons/status');
-          if (!st.ok) { $('icons-status').textContent = 'Desktop icons unavailable.'; return; }
-          const warn = st.autoArrange ? ' (Turn off Auto arrange on Desktop to enable carrying)' : '';
-          $('icons-status').textContent = `${st.savedCount} saved positions${warn}`;
-        } catch { $('icons-status').textContent = 'Unavailable right now.'; }
-      }
-
-      async function loadMemories() {
-        const box = $('mem-list'); box.innerHTML = '<div class="skeleton"></div>';
-        try {
-          const list = await api('/api/memories');
-          box.innerHTML = '';
-          if (!Array.isArray(list) || !list.length) {
-            box.innerHTML = '<div class="empty-state">Nothing saved yet. Tell Chibi "remember that..." when you want her to keep a note.</div>';
-            return;
-          }
-          for (const m of list) {
-            const row = document.createElement('div'); row.className = 'mem-item';
-            const txt = document.createElement('span'); txt.textContent = m.text || '';
-            const del = document.createElement('button'); del.className = 'ghost'; del.textContent = 'Forget';
-            del.style.padding = '3px 9px'; del.style.fontSize = '11px';
-            del.onclick = async () => { if(!confirm("Forget this memory?")) return; await fetch('/api/memories/' + encodeURIComponent(m.id), { method: 'DELETE' }); loadMemories(); };
-            row.append(txt, del); box.appendChild(row);
-          }
-        } catch { box.innerHTML = '<div class="empty-state">Unable to load memories right now.</div>'; }
-      }
-
-      if (invoke) $('workspace-link').onclick=e=>{ e.preventDefault(); void invoke('open_workspace',{request:null}); };
-      $('characterId').onchange=()=>savePatch({characterId:$('characterId').value});
-      function choices(id,options) {
-        const el=$(id);
-        el.length=1;
-        for(const [label,value] of options) el.add(new Option(label,value));
-        el.value=localStorage.getItem('chibi_'+id)||'';
-        if(el.selectedIndex<0) el.selectedIndex=0;
-        el.onchange=()=>localStorage.setItem('chibi_'+id,el.value);
-      }
-      function voices(){ choices('voice',(window.speechSynthesis?.getVoices()||[]).filter(v=>v.localService).map(v=>[v.name,v.name])); }
-      voices(); window.speechSynthesis?.addEventListener('voiceschanged',voices);
-      $('speed').value=localStorage.getItem('chibi_speed')||'1';
-      $('speed').onchange=()=>localStorage.setItem('chibi_speed',$('speed').value);
-      async function devices(){
-        const devs=await navigator.mediaDevices?.enumerateDevices().catch(()=>[])||[];
-        for(const [id,kind] of [['microphone','audioinput'],['output','audiooutput']])
-          choices(id,devs.filter(d=>d.kind===kind && d.deviceId && d.deviceId!=='default').map((d,i)=>[d.label||id+' '+(i+1),d.deviceId]));
-        $('output').disabled=!window.AudioContext?.prototype.setSinkId;
-      }
-      void devices(); navigator.mediaDevices?.addEventListener('devicechange',devices);
-      for (const id of TOGGLE_IDS) {
-        $(id).addEventListener('change', async () => {
-          const val = $(id).checked;
-          if(id==='alwaysLive' && val){
-            $('listenEnabled').checked=$('voiceEnabled').checked=true;
-            await savePatch({listenEnabled:true,alwaysLive:true,voiceEnabled:true});
-            return;
-          }
-          if(id==='listenEnabled' && !val)$('alwaysLive').checked=false;
-          if (id === 'locationEnabled' && !val) {
-            await api('/api/companion/location/clear', { method: 'POST' });
-          }
-          await savePatch({ [id]: val });
-        });
-      }
-
-      $('autoStart').addEventListener('change', async () => {
-        const on = $('autoStart').checked;
-        if (invoke) { await invoke('set_auto_start', { enabled: on }); }
-        await savePatch({ autoStart: on });
-      });
-
-      $('scale').addEventListener('input', () => { $('scale-val').textContent = Math.round(Number($('scale').value) * 100) + '%'; });
-      $('scale').addEventListener('change', () => savePatch({ scale: Number($('scale').value) }));
-
-      $('get-key').addEventListener('click', (e) => {
-        e.preventDefault();
-        if (invoke) void invoke('open_external_url', { url: 'https://aistudio.google.com/apikey' });
-        else window.open('https://aistudio.google.com/apikey', '_blank');
-      });
-
-      $('save-key-btn').addEventListener('click', async () => {
-        const key = $('api-key-input').value.trim(); const msg = $('api-msg');
-        if (!key) { msg.textContent = 'Paste a Gemini API key first.'; msg.className = 'msg err'; return; }
-        msg.textContent = 'Saving...'; msg.className = 'msg';
-        try {
-          const out = await api('/api/config/apikey', { method: 'POST', body: JSON.stringify({ apiKey: key }) });
-          if (out.ok) { $('api-key-input').value = ''; msg.textContent = 'Key saved locally.'; msg.className = 'msg ok'; loadConfig(); }
-          else { msg.textContent = out.error || 'Key rejected.'; msg.className = 'msg err'; }
-        } catch { msg.textContent = 'Could not save key.'; msg.className = 'msg err'; }
-      });
-
-      $('spotify-test-btn').addEventListener('click', async () => {
-        $('spotify-status').textContent = 'Checking...';
-        try {
-          const r = await api('/api/connections/spotify/test', { method: 'POST' });
-          $('spotify-status').textContent = r.ok ? 'Spotify is ready.' : 'Spotify not found.';
-        } catch { $('spotify-status').textContent = 'Could not check Spotify.'; }
-      });
-
-      $('icons-save-btn').addEventListener('click', async () => {
-        const r = await api('/api/companion/icons/snapshot', { method: 'POST', body: JSON.stringify({ force: true }) });
-        toast(r.ok ? `Saved ${r.saved} icons` : (r.error || 'Failed'));
-        loadIconsStatus();
-      });
-
-      $('icons-restore-btn').addEventListener('click', async () => {
-        const r = await api('/api/companion/icons/restore', { method: 'POST' });
-        toast(r.ok ? (r.alreadyNeat ? 'Already neatly arranged' : `Restored ${r.restored} icon(s)`) : (r.error || 'Failed'));
-        loadIconsStatus();
-      });
-
-      $('reset-chat-btn').addEventListener('click', async () => {
-        const r = await api('/api/companion/reset-legacy-memories', { method: 'POST' });
-        toast(r.ok ? 'Chat history reset' : 'Could not reset');
-        loadMemories();
-      });
-
-      $('replay-setup-btn').addEventListener('click', () => {
-        if (invoke) void invoke('reopen_setup');
-      });
-
-      loadConfig(); loadState(); loadIconsStatus(); loadMemories();
-    </script>
-  </body>
-</html>
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chibi Settings</title>
+<style>
+:root{color-scheme:light;--bg:#f6f7f5;--ink:#1d3231;--muted:#526966;--line:#dce6e2;--accent:#007665;--paper:white;--tint:#e2f5ed}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI Variable", "Segoe UI",sans-serif}
+main{width:min(720px,94%);margin:0 auto;padding:24px 0}
+header,.row,.right,.connection{display:flex;align-items:center;gap:12px}
+header{margin:0 0 17px 3px}h1{font-size:26px;font-weight:650;letter-spacing:-.8px;margin:0}
+#status{margin-left:auto;max-width:45%;font-size:13px;text-align:right;color:var(--accent);font-weight:600}
+section,details{border-radius:18px;border:1px solid var(--line);padding:0 21px;background:var(--paper)}
+.row{justify-content:space-between;min-height:64px;padding:11px 0;font-weight:600}
+.row+.row,details[open] summary{border-bottom:none;border-top:1px solid var(--line)}
+.row small,p{display:block;color:var(--muted);font-size:13px;font-weight:400;margin:2px 0 0}
+input,select,button{font:inherit;color:inherit;accent-color:var(--accent)}
+input[type=checkbox]{cursor:pointer;appearance:none;flex:none;width:40px;height:23px;border-radius:16px;background:#869694;margin:0;transition:background .15s}
+input[type=checkbox]:before{content:"";display:block;width:17px;height:17px;margin:3px;border-radius:50%;background:white;transition:transform .15s}
+input:checked{background:var(--accent)}input:checked:before{transform:translateX(17px)}
+input:disabled{opacity:.45;cursor:default}
+input[type=range]{width:110px}select,button,input[type=password]{background:var(--paper);border:1px solid var(--line);padding:7px 10px;border-radius:8px;font-size:13px;max-width:300px}
+button,summary,select{cursor:pointer}button{color:var(--accent);font-weight:600}button:hover{background:var(--tint)}
+:focus-visible{outline:3px solid #38bfb4;outline-offset:3px}
+footer{font-size:12.5px;color:var(--muted);margin:13px 5px 17px;line-height:1.6}
+kbd{font:600 12px "Segoe UI";border:1px solid var(--line);background:var(--paper);padding:1px 6px;border-radius:5px;color:var(--ink)}
+summary{font-weight:600;padding:14px 0;color:var(--accent)}details[open] summary{border-top:0;border-bottom:1px solid var(--line)}
+.connection{margin:12px 0 18px;flex-wrap:wrap}.connection input{flex:1}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121c1e;--ink:#f0faf7;--muted:#afc3c1;--line:#344949;--accent:#56ceb4;--paper:#1d2b2e;--tint:#244e46}input:checked{background:#068471}}
+@media(max-width:650px){.right{flex-wrap:wrap;justify-content:flex-end}select{max-width:165px}.row small{max-width:320px}}
+</style></head>
+<body><main>
+<header>
+<svg width="46" height="48" viewBox="0 0 52 54" aria-hidden="true">
+<g stroke="#543845" stroke-width="2.2" stroke-linejoin="round"><path fill="#fff6ee" d="M13 21C3 2 17-5 22 18h8C34-6 48 3 39 21c15 10 11 29-13 29S-2 31 13 21Z"/><path stroke-linecap="round" stroke="#ffb5b4" stroke-width="4" d="m15 10 3 8m19-8-3 8"/><path stroke-linecap="round" stroke-width="4" d="M17 32v2m18-2v2"/><path fill="none" stroke-linecap="round" d="M23 36q3 4 6 0"/></g>
+<path stroke="#ffb5b4" stroke-width="4" stroke-linecap="round" d="M11 37h3m24 0h3"/><path fill="#ed6b85" d="M38 16c-4-6-10 0 0 6 10-6 4-12 0-6"/></svg>
+<h1>Chibi settings</h1><span role="status" id="status"></span>
+</header>
+<section aria-label="Essentials">
+<label class="row"><span>Voice<small>Speak naturally to Chibi, even after you restart Windows.</small></span><input id="voiceMode" type="checkbox"></label>
+<label class="row"><span>Share active window<small>While Voice is on, Chibi can see the window you’re using.</small></span><input id="screenSharing" type="checkbox"></label>
+<label class="row"><span>Computer control<small>Let Chibi use your mouse and keyboard for requested tasks.</small></span><input id="computerControl" type="checkbox"></label>
+<label class="row"><span>Start with Windows</span><input id="autoStart" type="checkbox"></label>
+<div class="row"><label for="characterId">Companion</label><div class="right"><select id="characterId"><option value="mochi">Mochi · bunny</option><option value="cutegirl_chibi">Classic</option></select><input aria-label="Size" id="scale" type="range" min=".48" max="1" step=".01"><output for="scale" id="size"></output></div></div>
+</section>
+<footer>Press <kbd>Esc</kbd> to stop. Detected speech and shared snapshots go to Google for processing.<br>Sharing follows the active window. Switch it off before opening private content.</footer>
+<details id="options"><summary>More options</summary>
+<label class="row">Pause in full screen<input type="checkbox" id="pauseInFullscreen"></label>
+<label class="row"><span>Location for weather<small>Turning this off clears your saved location.</small></span><input type="checkbox" id="locationEnabled"></label>
+<label class="row">Microphone<select id="microphone"><option value="">Windows default</option></select></label>
+<label class="row">Audio output<select id="output"><option value="">Windows default</option></select></label>
+<label class="row">Local voice<select id="voice"><option value="">Windows default</option></select></label>
+<div class="row">Saved work and memories<button id="review">Review</button></div>
+<div class="row">Connection <span id="ready">Checking…</span></div>
+<div class="connection"><input id="key" type="password" autocomplete="off" placeholder="Google AI Studio key" aria-label="Connection key"><button id="saveKey">Update key</button><button id="link">Get a key ↗</button></div>
+</details>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), invoke=window.__TAURI__?.core?.invoke;
+const flags=['voiceMode','screenSharing','computerControl','autoStart','locationEnabled','pauseInFullscreen'];
+let saving=false,lastNotice=0;
+function notice(text){$('status').textContent=text;lastNotice=Date.now()}
+async function api(url,body){
+  const response=await fetch('/api/'+url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+  const out=await response.json();
+  if(!response.ok||out.ok===false)throw Error('Unavailable');
+  return out;
+}
+function display(s){
+  for(const id of flags)$(id).checked=!!s[id];
+  $('characterId').value=s.characterId||'mochi';
+  $('scale').value=s.scale||.72;
+  $('size').textContent=Math.round($('scale').value*100)+'%';
+  $('computerControl').disabled=!s.screenSharing&&!s.computerControl;
+}
+async function refresh(){
+  if(saving)return;
+  try{
+    const {state}=await api('companion/state');
+    if(invoke)state.autoStart=await invoke('get_auto_start').catch(()=>state.autoStart);
+    if(!saving)display(state);
+    const data=await api('companion/live');
+    if(Date.now()-lastNotice>3000)$('status').textContent=!state.voiceMode?'Voice off':data.localOnly?'Local confirmation':data.screen?.working?'Working':data.state==='connected'?data.screen?.enabled&&data.screen.lastFrameAt&&data.screen.reason==='ready'?'Voice · Screen':'Voice on':data.state==='offline'?'Local voice':'Connecting…';
+  }catch{notice('Couldn’t reach Chibi')}
+}
+async function save(patch){
+  saving=true;
+  try{
+    if('autoStart' in patch&&invoke)await invoke('set_auto_start',{enabled:patch.autoStart});
+    const out=await api('companion/state',patch);
+    display(out.state);notice('Saved');
+  }catch{notice('Couldn’t save changes')}finally{saving=false;void refresh()}
+}
+for(const id of flags)$(id).onchange=()=>save({[id]:$(id).checked});
+$('characterId').onchange=()=>save({characterId:$('characterId').value});
+$('scale').oninput=()=>$('size').textContent=Math.round($('scale').value*100)+'%';
+$('scale').onchange=()=>save({scale:Number($('scale').value)});
+function choices(id,options){
+  const el=$(id);el.length=1;
+  for(const [label,value] of options)el.add(new Option(label,value));
+  el.value=localStorage.getItem('chibi_'+id)||'';
+  if(el.selectedIndex<0)el.selectedIndex=0;
+  el.onchange=()=>localStorage.setItem('chibi_'+id,el.value);
+}
+function voices(){choices('voice',(window.speechSynthesis?.getVoices()||[]).filter(v=>v.localService).map(v=>[v.name,v.name]))}
+voices();window.speechSynthesis?.addEventListener('voiceschanged',voices);
+$('options').ontoggle=async()=>{
+  if(!$('options').open)return;
+  const devices=await navigator.mediaDevices?.enumerateDevices().catch(()=>[])||[];
+  for(const [id,kind] of [['microphone','audioinput'],['output','audiooutput']])
+    choices(id,devices.filter(d=>d.kind===kind&&d.deviceId&&d.deviceId!=='default').map((d,i)=>[d.label||id+' '+(i+1),d.deviceId]));
+  $('output').disabled=!window.AudioContext?.prototype.setSinkId;
+};
+$('review').onclick=()=>invoke?invoke('open_workspace',{request:null}):location.assign('/workspace.html');
+$('link').onclick=()=>invoke?invoke('open_external_url',{url:'https://aistudio.google.com/apikey'}):window.open('https://aistudio.google.com/apikey','_blank','noopener');
+$('saveKey').onclick=async()=>{
+  const apiKey=$('key').value.trim();if(!apiKey)return;
+  $('key').value='';
+  try{await api('config/apikey',{apiKey});$('ready').textContent='Connected';notice('Key saved')}
+  catch{$('ready').textContent='Check the key'}
+};
+api('config').then(c=>{$('ready').textContent=c.hasApiKey?'Key saved':'Key needed';if(!c.hasApiKey)$('options').open=true}).catch(()=>{$('ready').textContent='Offline'});
+window.addEventListener('focus',refresh);void refresh();
+setInterval(()=>{if(!document.hidden&&!document.querySelector('input:focus,select:focus'))void refresh()},3500);
+</script></body></html>

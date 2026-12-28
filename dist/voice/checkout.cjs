@@ -193,6 +193,6 @@ function createCheckout({dataDir,openBrowser,cityLookup,audit}) {
       return say('I could not verify that merchant page. Review it in the browser before retrying.',false);
     } finally {busy=false;}
   }
-  return {handle,cancel,busy:()=>!!flow && Date.now()<flow.until};
+  return {handle,cancel,busy:()=>busy||!!flow && Date.now()<flow.until};
 }
 module.exports={createCheckout,totalOnPage,hostOK};

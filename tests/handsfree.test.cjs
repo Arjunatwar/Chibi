@@ -10,7 +10,7 @@ const {createVoiceWork}=require('../dist/voice/work.cjs');
 const {createWorkspaceDb}=require('../dist/workspace/db.cjs');
 const {createDesktopService}=require('../dist/workspace/desktop.cjs');
 const {registerWorkspaceRoutes}=require('../dist/workspace/index.cjs');
-function host(){
+function host(vision){
   const state={listenEnabled:true,setupComplete:true,voiceEnabled:true,alwaysLive:true,scale:.8};
   const readState=()=>state,calls=[],input=[],toolReplies=[],out=[];
   const desktop={getStatus:()=>({}),track:()=>()=>{},runAction:async a=>{calls.push(a);return {ok:true};},
@@ -23,7 +23,7 @@ function host(){
     assert.equal(params.config.tools[0].functionDeclarations[0].name,'chibi_action');
     return {sendRealtimeInput:x=>input.push(x),sendToolResponse:x=>toolReplies.push(x),close(){}};
   }}};
-  const live=createLiveBridge({readState,voice,enabled:()=>true,desktop:()=>desktop,getGeminiApiKey:()=>true,GoogleGenAI:ai});
+  const live=createLiveBridge({vision,readState,voice,enabled:()=>true,desktop:()=>desktop,getGeminiApiKey:()=>true,GoogleGenAI:ai});
   const ws=new EventEmitter();
   ws.readyState=1;ws.close=()=>{ws.readyState=3;ws.emit('close');};ws.send=m=>out.push(JSON.parse(m));
   const send=m=>ws.emit('message',JSON.stringify(m));
@@ -37,6 +37,21 @@ function host(){
   }
   return {voice,state,calls,out,toolReplies,input,ws,live,connect,request,send,event:m=>callbacks.onmessage(m),disconnect:()=>callbacks.onclose({reason:'quota reached'})};
 }
+test('identity is local even when a model suggests another command',async t=>{
+  const h=host();t.after(()=>h.live.stop());await h.connect();
+  assert.equal((await h.voice.dispatch("What's your name?",[])).reply,"I'm Chibi.");
+  h.request('Who are you?','open calculator');
+  await delay(195);
+  assert.equal(h.calls.length,0);assert.equal(h.out.at(-1).data.reply,"I'm Chibi.");
+  assert.equal(h.out.at(-1).data.localReply,true);
+});
+test('only a connected, permitted Live session receives foreground JPEG frames',async t=>{
+  let allowed=true,frames=0;
+  const h=host({status:()=>({}),enabled:()=>allowed,frame:async()=>({image:'ZmFrZQ=='}),markSent:()=>frames++,stop(){allowed=false;}});
+  t.after(()=>h.live.stop());await h.connect();await delay(180);
+  assert.deepEqual(h.input,[{video:{data:'ZmFrZQ==',mimeType:'image/jpeg'}}]);
+  assert.equal(frames,1);h.live.stop();assert.equal(allowed,false);
+});
 test('Gemini Live can move the character and perform a spoken action exactly once without a wake word',async t=>{
   const h=host();t.after(()=>h.live.stop());await h.connect();
   h.request('Open calculator.','open notepad');
@@ -74,7 +89,7 @@ test('manual stop disables startup, disconnect backs off, and incomplete audio i
   assert.ok(h.live.status().retryMs>110000);
   assert.equal(h.live.status().state,'offline');
   assert.equal(h.calls.length,0);
-  await h.voice.dispatch('wake word mode',[]);
+  await h.voice.dispatch('voice off',[]);
   assert.equal(h.state.alwaysLive,false);
   const off=await h.voice.dispatch('stop listening',[]);
   assert.ok(off.microphoneOff);assert.equal(h.state.listenEnabled,false);

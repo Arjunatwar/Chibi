@@ -168,7 +168,10 @@ function registerWorkspaceRoutes(app, deps) {
   app.get('/api/workspace/desktop/status', wrap(() => desktop.getStatus()));
   app.get('/api/workspace/desktop/monitors', wrap(async () => ({ ok: true, monitors: await desktop.getMonitors() })));
   app.get('/api/workspace/desktop/windows', wrap(() => desktop.listWindows()));
-  app.post('/api/workspace/desktop/permissions', wrap((req) => desktop.setPermissions(req.body || {})));
+  app.post('/api/workspace/desktop/permissions', wrap((req) => {
+    const status=desktop.setPermissions(req.body || {});
+    deps.onScreenChange?.(req.body||{});return status;
+  }));
   app.post('/api/workspace/desktop/capture', wrap((req) => desktop.captureScreen(req.body || {})));
   app.post('/api/workspace/desktop/ask', wrap(req=>desktop.analyzeScreen(models,req.body?.question)));
   app.post('/api/workspace/desktop/inspect', wrap((req) => desktop.inspectUi(req.body?.title || '')));

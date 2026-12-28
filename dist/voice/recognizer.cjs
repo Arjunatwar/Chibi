@@ -52,16 +52,16 @@ function createRecognizer(vocabulary) {
   return { recognize, dispose };
 }
 
-const wake = /^(?:(?:hey|hi|ok(?:ay)?|suno)\s+)?(?:chibi|chiby|chibby|chibbi|chivi|cheebi|cheebee|chibee|shibi|chi[\s-]+bi|chee[\s-]+bee)\b[\s,.:!?-]*/i;
+const address = /^(?:(?:hey|hi|ok(?:ay)?|suno)\s+)?(?:chibi|chiby|chibby|chibbi|chivi|cheebi|cheebee|chibee|shibi|chi[\s-]+bi|chee[\s-]+bee)\b[\s,.:!?-]*/i;
 function parseSpeech(result, follow, speaker) {
   const text = String(result.text || '').trim();
-  const prefix = wake.test(text);
-  if (!text || (!prefix && !follow) || !Number.isFinite(result.confidence)) return null;
-  const fixed = result.mode === 'command' || result.mode === 'wake';
+  const prefix = address.test(text);
+  if (!text || !Number.isFinite(result.confidence)) return null;
+  const fixed = result.mode === 'command';
   const minimum = speaker ? (fixed ? 0.82 : 0.68) : (fixed ? 0.62 : 0.39);
   if (result.confidence < minimum || (prefix && result.first < (speaker ? 0.65 : 0.35))) return null;
-  const command = prefix ? text.replace(wake, '').replace(wake, '').trim() : text;
-  if (command.length > 600 || (!prefix && !command)) return null;
+  const command = prefix ? text.replace(address, '').trim() : text;
+  if (command.length > 600 || !command) return null;
   return { command, fixed, prefix };
 }
 module.exports = { createRecognizer, parseSpeech, validClip };

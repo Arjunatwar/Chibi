@@ -224,7 +224,7 @@
   <body>
     <div class="shell">
       <div class="left">
-        <div id="setup-bubble" class="setup-bubble">Hi! Add your Gemini key so I can wake up.</div>
+        <div id="setup-bubble" class="setup-bubble">Hi! I’m Chibi. Let’s get connected.</div>
         <canvas id="chibi-canvas"></canvas>
         <div id="pedestal" class="pedestal"></div>
       </div>
@@ -234,14 +234,14 @@
         <div id="step-1" class="step active">
           <span class="tag">First-Time Setup</span>
           <h1>Meet Chibi</h1>
-          <p>Your 3D desktop companion for Windows. Paste your Gemini API key to bring her onto your taskbar. It stays stored locally on your PC.</p>
+          <p>Your 3D desktop companion for Windows. Add your Google AI Studio key to get started. It stays stored locally on your PC.</p>
 
-          <label for="key-input">Gemini API Key</label>
+          <label for="key-input">Connection key</label>
           <input id="key-input" type="password" placeholder="AIza..." autocomplete="off" />
 
           <div class="key-link-row">
             <span>Need a key? It takes 10 seconds.</span>
-            <a id="get-key-link" class="key-link" href="#">Get a free Gemini key &rarr;</a>
+            <a id="get-key-link" class="key-link" href="#">Get a connection key &rarr;</a>
           </div>
 
           <button id="continue-btn" class="btn">Continue</button>
@@ -256,7 +256,7 @@
           <h1>Start with Windows?</h1>
           <p>Should Chibi automatically launch onto your taskbar when you turn on your PC? You can change this anytime in Settings.</p>
 
-          <label><input type="checkbox" id="allow-mic"> Allow the microphone to listen for “Chibi”. After wake-up, questions may be sent to Gemini.</label>
+          <label><input type="checkbox" id="allow-mic"> Turn on Voice. Talk directly to Chibi. Detected speech goes to Google for processing.</label>
           <button id="autostart-yes" class="btn">Yes, start with Windows and hop down</button>
           <button id="autostart-no" class="btn ghost">No, I will open her myself</button>
           <div id="step2-msg" class="msg ok"></div>
@@ -389,7 +389,7 @@
       continueBtn.addEventListener('click', async () => {
         const keyVal = keyInput.value.trim();
         if (!keyVal) {
-          msg1.textContent = 'Please paste your Gemini API key first.';
+          msg1.textContent = 'Please paste your connection key first.';
           msg1.className = 'msg';
           return;
         }
@@ -424,7 +424,7 @@
       keyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') continueBtn.click(); });
 
       async function finishAndDrop(autoStart) {
-        await fetch('/api/companion/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({listenEnabled:document.getElementById('allow-mic').checked})});
+        await fetch('/api/companion/state',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({voiceMode:document.getElementById('allow-mic').checked})});
         document.getElementById('autostart-yes').disabled = true;
         document.getElementById('autostart-no').disabled = true;
         document.getElementById('pedestal').style.opacity = '0';
