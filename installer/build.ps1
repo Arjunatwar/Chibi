@@ -24,7 +24,7 @@ New-Item -ItemType Directory -Path "$app\build" | Out-Null
 Copy-Item -LiteralPath "$repo\build\icon.ico","$repo\build\icon.png" -Destination "$app\build"
 Copy-Item -LiteralPath "$repo\dist" -Destination $app -Recurse
 Copy-Item -LiteralPath "$repo\package.json" -Destination $app
-foreach ($required in 'dist\server.cjs','dist\voice\recognize.ps1','dist\voice\window.ps1','dist\voice\vision.cjs','dist\assets\mochi.js','dist\workspace\index.cjs','bin\chibi-audio.exe','bin\myraa-screen.exe','bin\myraa-desktop.exe','bin\obscura.exe') {
+foreach ($required in 'dist\server.cjs','dist\voice\recognize.ps1','dist\voice\window.ps1','dist\voice\ChromeSearch.cs','dist\voice\chrome.cjs','dist\voice\vision.cjs','dist\assets\mochi.js','dist\workspace\index.cjs','bin\chibi-audio.exe','bin\myraa-screen.exe','bin\myraa-desktop.exe','bin\obscura.exe') {
   if(!(Test-Path -LiteralPath (Join-Path $app $required))) {throw "Missing runtime component $required"}
 }
 $unsafe=Get-ChildItem -LiteralPath $stage -Recurse -File -Force | Where-Object {$_.Name -match '^(\.env|secrets.*\.json|memories\.json|workspace\.db|activity\.jsonl)|\.(key|pem)$'}

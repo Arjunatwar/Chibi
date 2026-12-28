@@ -218,6 +218,17 @@ function createVoiceController({ readState, writeState, workspace, native, sendM
         demand(await desktop.runAction({action:a.action,args:{...a.args,confirmed:true},actor:source}));
         return reply(a.reply,{animation:a.action==='app.launch'?'open_app':'typing'});
       case 'tool':
+        if(a.name==='searchWeb'&&a.args.browser==='chrome'){
+          if(!vision?.enabled(true))return reply('Turn on Voice, active-window sharing and computer control for a Chrome search.');
+          const r=await vision.chromeSearch(a.args.query,signal);
+          const reason=r.reason==='query'?'I need a shorter search without sensitive data.':
+            r.reason==='launch'?'I couldn’t open Chrome.':
+            r.reason==='permissions'?'Check the selected window and active tasks.':
+            r.steps.includes('submit')?'I submitted the search but couldn’t verify the results. Check the Chrome tab.':
+            'I stopped because I couldn’t verify the Google search box. Keep Chrome in front and try again.';
+          return reply(r.verified?'I found Google results for '+a.args.query+' in Chrome.':reason,
+            {animation:r.verified?'typing':'none',searchSteps:r.steps,searchVerified:r.verified,searchReason:r.reason,actionFailed:!r.verified});
+        }
         demand(await native(a.name,a.args,signal));
         return reply(a.reply,{animation:'typing'});
       default: throw new Error('Unsupported command.');

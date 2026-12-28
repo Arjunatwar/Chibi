@@ -139,10 +139,21 @@ function Invoke-GuardedInput($ctx,$q){
 while($null -ne ($line=[Console]::ReadLine())){
  try{
   $q=$line|ConvertFrom-Json
-  if($q.action -eq 'ping'){$result=@{ok=$true}}else{
+  if($q.action -in 'chromeSearch','chromeCheck' -and !('ChibiChromeSearch' -as [type])){
+   $refs=@('System.dll','System.Core.dll',[Windows.Point].Assembly.Location,$UI.Assembly.Location,[System.Windows.Automation.ControlType].Assembly.Location)
+   Add-Type -Path (Join-Path $PSScriptRoot 'ChromeSearch.cs') -ReferencedAssemblies $refs
+  }
+  if($q.action -in 'ping','chromeCheck'){$result=@{ok=$true}}else{
    $ctx=Get-ActiveContext
    if($q.hwnd -and $ctx.hwnd -ne $q.hwnd){throw 'other_window'}
-   if($q.action -eq 'frame'){$result=Read-Frame $ctx $q}else{$result=Invoke-GuardedInput $ctx $q}
+   if($q.action -eq 'chromeSearch'){
+    if($ctx.app -ne 'chrome'){throw 'other_window'}
+    if($q.id -and $q.id -cne $ctx.id){throw 'focus_changed'}
+    $outcome=[ChibiChromeSearch]::Step($ctx.handle,$q.step,$q.token,$q.query,$q.field)
+    if($outcome -like 'field:*'){$result=@{ok=$true;id=$ctx.id;hwnd=$ctx.hwnd;field=$outcome.Substring(6)}}
+    elseif($outcome -eq 'ok'){$result=@{ok=$true}}
+    else{$result=@{ok=$false;reason=$outcome}}
+   }elseif($q.action -eq 'frame'){$result=Read-Frame $ctx $q}else{$result=Invoke-GuardedInput $ctx $q}
   }
  }catch{
   $reason=$_.Exception.Message

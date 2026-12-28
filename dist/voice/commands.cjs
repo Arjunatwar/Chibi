@@ -59,6 +59,8 @@ function parseCommand(raw) {
   if (/^(?:stop sharing(?: (?:my |the )?screen)?|stop screen sharing|turn off screen sharing)$/.test(key))return {type:'screen',mode:'stop'};
   if (/^(?:share (?:my |the )?screen|start screen sharing|turn on screen sharing)$/.test(key))return {type:'screen',mode:'allow',confirm:true};
   if (/^(?:enable|disable|turn on|turn off|stop) computer control$/.test(key))return {type:'control',enabled:/^enable|^turn on/.test(key),confirm:/^enable|^turn on/.test(key)};
+  const search=text.match(/^(?:use (?:my |the )?(?:computer|mouse and keyboard) to )?(?:open|launch|start) (?:google )?chrome,?\s+(?:(?:and )?then |and )?(?:use (?:the )?mouse and keyboard to )?search (?:google |the web )?(?:for )?(.+?)(?: (?:using|with) (?:the |your )?mouse and keyboard(?: by yourself)?)?$/i);
+  if(search&&!/^youtube /i.test(text.replace(/^.*?search /i,'')))return tool('searchWeb',{query:search[1],browser:'chrome'},'Opening Chrome.');
   const task=text.match(/^(?:use (?:my |the )?(?:computer|mouse and keyboard) to|on (?:my |the |this )?(?:screen|window|page)|in (?:this|the current) (?:window|app)|take control and|do this for me)[:, ]+(.+)$/i);
   if(task)return {type:'computerTask',goal:task[1]};
   if(/^(?:scroll (?:up|down)|move (?:the )?(?:mouse|pointer) (?:over|onto)|hover (?:over|on)|click .+ (?:and |then )|type .+ (?:in|into) (?:the|this) )/i.test(text))return {type:'computerTask',goal:text};

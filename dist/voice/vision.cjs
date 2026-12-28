@@ -161,7 +161,24 @@ function createVision({readState,workspace,worker=windowWorker(),sleep=delay}){
       if(active===ctrl)active=null;
     }
   }
-  return {enabled,frame,stop,run,describe,markSent(){sent++;lastFrameAt=Date.now();},
+  async function chromeSearch(query,external){
+    if(active||!enabled(true)||workspace().desktop.getStatus().targetWindow)
+      return {verified:false,reason:'permissions',steps:[]};
+    const ctrl=active=new AbortController();
+    const signal=AbortSignal.any([ctrl.signal,external,AbortSignal.timeout(32000)]);
+    const kill=()=>{worker.dispose();epoch++;};
+    signal.addEventListener('abort',kill,{once:true});
+    const check=()=>{
+      signal.throwIfAborted();
+      if(!enabled(true)||workspace().desktop.getStatus().targetWindow)throw Error('Computer control stopped.');
+    };
+    try{return await require('./chrome.cjs').searchChrome({query,worker,check,signal,sleep});}
+    finally{
+      signal.removeEventListener('abort',kill);
+      if(active===ctrl)active=null;
+    }
+  }
+  return {enabled,frame,stop,run,describe,chromeSearch,markSent(){sent++;lastFrameAt=Date.now();},
     status:()=>({enabled:enabled(),control:enabled(true),working:!!active,reason,sent,lastFrameAt})};
 }
 module.exports={createVision,stepFor,windowWorker};

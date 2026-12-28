@@ -12,10 +12,13 @@ Voice uses Google Gemini Live. Detected speech, including nearby voices, can go 
 
 **Voice · Screen** means sharing is active. The stream sends periodic snapshots, skips duplicates for up to 30 seconds and refreshes during activity. **Screen paused** means a usable frame is unavailable. Chibi checks for protected apps, password fields and sign-in windows, but cannot recognize all sensitive content. Stop sharing before opening private material. Previously transmitted data cannot be recalled. Live snapshots are kept in memory. An explicit request to save a screenshot creates a file in Downloads.
 
+For a Chrome web search, keep Chrome in front and leave the mouse and keyboard free. Chibi checks that the search field belongs to the Google tab it opened. If Google asks for consent, redirects to a challenge, or obscures the field, finish the prompt yourself. The search sends the words to Google. It does not follow product links or add items to your cart.
+
 Chibi limits each computer task to one window, nine input steps and about 100 seconds. The foreground window, bounds, focus and control labels must still match at input time. Protected applications, missing accessibility labels, overlapping windows, custom app controls and unexpected changes can stop a task. Use the dedicated commands for file operations, messages and purchases. Check the result in the app. Voice recognition and visual verification can make mistakes.
 
 | Say this | What happens |
 | --- | --- |
+| Open Chrome and search for wireless headphones | In a fresh Chrome tab, click the Google search box, enter the query and verify the results. Requires Voice, window sharing and computer control. |
 | Who are you? | “I'm Chibi.” |
 | Start screen sharing / stop sharing my screen | Confirm to start sharing or revoke access immediately. |
 | Enable computer control / turn off computer control | Confirm to enable input or stop input. |
